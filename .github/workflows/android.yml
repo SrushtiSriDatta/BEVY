@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: actions/setup-java@v6
-        with: { distribution: temurin, java-version: 21 }
+        with: { distribution: temurin, java-version: 21, cache: gradle, cache-dependency-path: 'android-app/android/**/*.gradle' }
       - run: node --test tests/*.test.mjs
       - run: npm ci && npm run sync
         working-directory: android-app
@@ -28,6 +28,12 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
+          # Download servers sometimes say "too many requests". Wait and ask again, up to 4 times.
+          for wait in 30 60 120; do
+            if timeout 300 ./gradlew :app:dependencies buildEnvironment --console=plain > fetch.log 2>&1; then break; fi
+            grep -q "429\|Could not GET\|timed out" fetch.log || break
+            echo "Download refused, trying again in $wait seconds"; sleep $wait
+          done
           ./gradlew assembleDebug assembleRelease --console=plain 2>&1 | tee build.log || {
             m=$(grep -nE "What went wrong|error:|FAILED|Caused by|> " build.log | tail -25 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}'); echo "::error title=Build::$m"; exit 1; }
       - uses: actions/upload-artifact@v7
@@ -36,6 +42,9 @@ jobs:
         with: { name: unsigned, path: android-app/android/app/build/outputs/apk/release/app-release-unsigned.apk }
   phone-test:
     needs: build
+    # On the practice branch a failed test is reported but does not mark the whole run as failed.
+    # On main it does, and nothing is released.
+    continue-on-error: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
