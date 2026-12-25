@@ -209,6 +209,8 @@ button.row-main:hover { background: var(--well); }
 .goal-line { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--soft); z-index: 1; } .dash { display: inline-block; width: 24px; border-top: 2px dashed var(--soft); vertical-align: 4px; margin-right: 4px; }
 .sleep-x { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: .84rem; color: var(--soft); margin-top: -8px; }
 summary { cursor: pointer; color: var(--link); padding: 6px 0; } table { width: 100%; border-collapse: collapse; font-size: .92rem; font-variant-numeric: tabular-nums; } th, td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--rule); }
+.apps { display: grid; gap: 10px; } .apps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; } .apps span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .apps span + span { color: var(--soft); } .apps i { grid-column: 1 / -1; height: 6px; min-width: 6px; border-radius: 3px; background: var(--skill); }
+.screen .sleep-chart i { background: var(--skill); } .limit { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: .94rem; } .limit select { width: auto; font-weight: 400; font-size: 1rem; }
 .big-line strong { font-size: 1.6rem; margin-right: 8px; letter-spacing: -.01em; }
 .cyc { display: flex; gap: 2px; height: 22px; align-items: center; } .cyc i { flex: 1; height: 12px; border-radius: 2px; background: var(--well); } .cyc .p { background: var(--period); } .cyc .me { height: 22px; box-shadow: 0 0 0 2px var(--sun); }
 .inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; } .inline input { width: 180px !important; }

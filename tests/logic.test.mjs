@@ -245,3 +245,18 @@ test('people can add, rename and remove their own areas without limit', () => {
   const bad = L.normalize({ settings: { areas: [{ id: 'x}body{', name: 'A', tint: 'url(x)' }, { name: '' }, null], hiddenAreas: ['personal', 'zz'] }, tasks: [] }).settings;
   assert.match(bad.areas[0].id, /^\w+$/); assert.equal(bad.areas[0].tint, 'personal'); assert.deepEqual([bad.areas.length, bad.hiddenAreas], [1, []]);
 });
+
+test('screen time: limit, average, phone data and advice', () => {
+  const s = mk([{ title: 'Read', date: T, times: ['18:00'] }], { sleep: { [T]: { bed: '22:30', wake: '06:30', q: 2 } } });
+  const at = (h) => new Date(2026, 11, 25, h);
+  assert.equal(L.screenSummary(s, T).min, null);
+  assert.ok(!L.mentor(s, at(15)).some((m) => m.id === 'screen'));
+  assert.equal(L.mergeScreen(s, [{ date: '2026-12-24', minutes: 120 }, { date: T, minutes: 250 }], T), true);
+  assert.equal(L.mergeScreen(s, [{ date: '2026-12-24', minutes: 40 }, { date: T, minutes: 250 }], T), false);
+  const x = L.screenSummary(s, T);
+  assert.deepEqual([x.min, x.over, x.avg, x.days.length], [250, 70, 120, 7]);
+  assert.match(L.mentor(s, at(15)).find((m) => m.id === 'screen').text, /4 h 10 min of screen time today, 1 h 10 min over your limit.*6:00 PM/);
+  const n = L.normalize({ settings: { screenLimit: 5 }, tasks: [], screen: { [T]: 5000, bad: 3, '2026-12-24': 'x' } });
+  assert.deepEqual([n.settings.screenLimit, n.screen], [30, { [T]: 1440 }]);
+  assert.deepEqual(L.normalize({ settings: {}, tasks: [] }).screen, {});
+});

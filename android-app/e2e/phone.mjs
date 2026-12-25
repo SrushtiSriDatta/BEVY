@@ -64,6 +64,15 @@ try {
   const area = await js("location.hash='settings';await new Promise(r=>setTimeout(r,500));document.querySelector('[data-act=area-new]').click();const f=document.querySelector('#dlg form');f.elements.name.value='Garden';f.requestSubmit();return JSON.parse(localStorage['bevy.v1']).settings.areas.map(a=>a.name).join()");
   assert(area === 'Garden', 'a person can add their own area');
 
+  // Screen time: first without the person's permission, then with it
+  assert((await js("return JSON.stringify(await Capacitor.Plugins.ScreenTime.read())")) === '{"allowed":false}', 'screen time is private until it is allowed');
+  adb('shell', 'appops', 'set', APP, 'android:get_usage_stats', 'allow');
+  const used = await js("return JSON.stringify(await Capacitor.Plugins.ScreenTime.read())");
+  note('notice', `Screen time: ${used}`);
+  assert(JSON.parse(used).apps.some((a) => a.name === 'BEVY' && a.minutes >= 1 && a.minutes < 12), 'screen time counts the minutes BEVY was open');
+  await js("location.hash='today';await new Promise(r=>setTimeout(r,300));location.hash='wellbeing';await new Promise(r=>setTimeout(r,1500));document.querySelector('.screen').scrollIntoView()");
+  assert(await js("return !!document.querySelector('.apps li')"), 'the most used apps are listed'); shot('2-screen-time');
+
   for (const v of ['map', 'calendar', 'wellbeing', 'settings']) { await js(`location.hash='${v}'`); await wait(700); shot(`3-${v}`); }
   adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); await wait(800);
   assert(await js("return location.hash==='#today'"), 'back button returns to Today');

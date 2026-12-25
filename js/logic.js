@@ -445,6 +445,26 @@ export function sleepSummary(state, today) {
   return { nights, avg, logged: logged.length, target: sleepTarget(state.settings) };
 }
 
+/* ---------- screen time ---------- */
+export function screenSummary(state, today) {
+  const days = [];
+  for (let k = 6; k >= 0; k--) { const date = addDays(today, -k); days.push({ date, min: state.screen[date] ?? null }); }
+  const past = days.slice(0, 6).filter((d) => d.min !== null); // today is not over yet
+  const avg = past.length ? past.reduce((a, d) => a + d.min, 0) / past.length : null;
+  const min = state.screen[today] ?? null, limit = state.settings.screenLimit;
+  return { days, avg, limit, min, over: min === null ? 0 : Math.max(0, min - limit) };
+}
+/** Take in what the phone measured. Phones forget old days, so an earlier day never shrinks. True if anything changed. */
+export function mergeScreen(state, days, today) {
+  let changed = false;
+  for (const { date, minutes } of days) {
+    const old = state.screen[date], m = Math.min(1440, Math.max(0, Math.round(minutes)));
+    const next = date < today && old !== undefined ? Math.max(old, m) : m;
+    if (next !== old) { state.screen[date] = next; changed = true; }
+  }
+  return changed;
+}
+
 /* ---------- menstrual cycle ---------- */
 export function cycleInfo(state, date) {
   const { settings } = state;
@@ -560,6 +580,15 @@ export function mentor(state, now = new Date()) {
       id: 'clash', tone: 'alert',
       text: `“${a.task.title}” and “${b.task.title}” overlap at ${fmtTime(b.start)}.`,
       actions: slot ? [{ label: `Move “${loose.task.title}” to ${fmtTime(slot)}`, act: 'retime', id: loose.id, key: loose.key, time: slot }] : [],
+    });
+  }
+
+  const scr = screenSummary(state, date);
+  if (scr.over >= 5) {
+    msgs.push({
+      id: 'screen', tone: 'calm',
+      text: `${fmtDur(scr.min)} of screen time today, ${fmtDur(scr.over)} over your limit. ${st.next && st.next.start - min >= 15 ? `Try leaving the phone in another room until ${fmtTime(st.next.start)}.` : 'Try leaving the phone in another room for your next task.'}`,
+      actions: [],
     });
   }
 
@@ -687,8 +716,8 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [] };
-export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], goals: [], groceries: [], sleep: {}, periods: [], reviews: {} });
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180 };
+export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], goals: [], groceries: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
 export function normalize(raw) {
@@ -714,7 +743,7 @@ export function normalize(raw) {
     v: 1,
     settings: {
       name: str(s.name, 40), wake, bed,
-      focusHours: num(s.focusHours, 1, 16, 8), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
+      focusHours: num(s.focusHours, 1, 16, 8), screenLimit: num(s.screenLimit, 30, 960, 180), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
       theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
       areas, hiddenAreas: Object.keys(CATS).filter((c) => c !== 'personal' && Array.isArray(s.hiddenAreas) && s.hiddenAreas.includes(c)),
     },
@@ -731,6 +760,7 @@ export function normalize(raw) {
     goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: catOk(g.cat), week: g.week, target: num(g.target, 1, 50, 1) })),
     groceries: list(raw.groceries).filter((g) => g.name).map((g) => ({ id: idOk(g.id), name: str(g.name, 80), done: !!g.done })),
     sleep: Object.fromEntries(Object.entries(obj(raw.sleep)).filter(([k, v]) => isD(k) && v && isT(v.bed) && isT(v.wake)).map(([k, v]) => [k, { bed: v.bed, wake: v.wake, q: num(v.q, 1, 3, 2) }])),
+    screen: Object.fromEntries(Object.entries(obj(raw.screen)).filter(([k, v]) => isD(k) && Number.isFinite(v)).map(([k, v]) => [k, num(v, 0, 1440, 0)])),
     periods: [...new Set((Array.isArray(raw.periods) ? raw.periods : []).filter(isD))].sort(),
     reviews: Object.fromEntries(Object.entries(obj(raw.reviews)).filter(([k, v]) => isD(k) && v).map(([k, v]) => [k, { mood: num(v.mood, 1, 4, 3), win: str(v.win, 300) }])),
   };

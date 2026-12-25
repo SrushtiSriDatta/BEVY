@@ -23,7 +23,7 @@ function load() {
   return L.emptyState();
 }
 let state = load();
-const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set() };
+const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false };
 
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); queueAlarms(); return true; } catch (e) {
@@ -346,20 +346,17 @@ const views = {
 
   wellbeing() {
     const t = today(), s = L.sleepSummary(state, t), { wake, bed } = L.dayShape(state.settings);
-    const top = Math.max(s.target, ...s.nights.map((n) => n.min || 0)) * 1.12;
     const gap = s.avg === null ? null : s.target - s.avg;
     const advice = gap === null ? 'Log a few nights and I can tell you how you are doing.'
       : gap > 45 ? `You are averaging ${L.fmtDur(gap)} under your target. Tonight, try being in bed 30 minutes earlier, by ${L.fmtTime(bed - 30)}.`
         : gap > 15 ? 'You are close to your target. Keep the same bedtime for a few nights in a row.' : 'You are meeting your target. Keep these hours, weekends included.';
-    const chart = `<div class="sleep-chart" role="img" aria-label="Sleep over the last 7 nights. The table below has the numbers."><div class="goal-line" style="bottom:${(s.target / top) * 100}%"></div>
-      ${s.nights.map((n) => `<div class="col" title="${n.min === null ? 'Not logged' : `${L.fmtDate(n.date)}: ${L.fmtDur(n.min)}`}"><i style="height:${n.min === null ? 0 : (n.min / top) * 100}%">${n.min === null ? '' : `<b>${Math.floor(n.min / 60)}h${n.min % 60 ? ` ${n.min % 60}` : ''}</b>`}</i></div>`).join('')}</div>
-      <div class="sleep-x" aria-hidden="true">${s.nights.map((n) => `<span>${n.date === t ? 'Today' : L.DAY_NAMES[L.dow(n.date)].slice(0, 3)}</span>`).join('')}</div><p class="hint"><span class="dash"></span> Your target, ${L.fmtDur(s.target)}</p>`;
+    const chart = weekChart(s.nights, s.target, t, 'Sleep over the last 7 nights. The table below has the numbers.', 'Your target');
     const table = `<details><summary>See as a table</summary><table><thead><tr><th>Woke on</th><th>Asleep</th><th>Awake</th><th>Total</th></tr></thead><tbody>${s.nights.map((n) => `<tr><td>${esc(L.relDay(n.date, t))}</td>${n.min === null ? '<td colspan="3">Not logged</td>' : `<td>${L.fmtTime(n.bed)}</td><td>${L.fmtTime(n.wake)}</td><td>${L.fmtDur(n.min)}</td>`}</tr>`).join('')}</tbody></table></details>`;
     return `<header class="head"><h1>Wellbeing</h1></header><div class="well">
       <section class="block"><div class="sub"><h2>Sleep</h2><button type="button" class="btn small" data-act="log-sleep">${state.sleep[t] ? 'Change last night' : 'Log last night'}</button></div>
         <p>${advice}</p>${chart}${table}
         <p class="hint">Plan for tonight: screens away at ${L.fmtTime(bed - 45)}, in bed at ${L.fmtTime(bed)}, up at ${L.fmtTime(wake)}.</p></section>
-      ${cycleHtml(t)}</div>`;
+      ${screenHtml(t)}${cycleHtml(t)}</div>`;
   },
 
   settings() {
@@ -400,6 +397,30 @@ const views = {
       <button class="btn primary big">Make my map</button></form>`;
   },
 };
+
+/** Seven bars with a dashed line across. Each day: {date, min}, min null when unknown. */
+function weekChart(days, line, t, label, lineLabel) {
+  const top = Math.max(line, ...days.map((d) => d.min || 0)) * 1.12;
+  const short = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}` : ''}`);
+  return `<div class="sleep-chart" role="img" aria-label="${label}"><div class="goal-line" style="bottom:${(line / top) * 100}%"></div>
+    ${days.map((d) => `<div class="col" title="${L.fmtDate(d.date)}: ${d.min === null ? 'not logged' : L.fmtDur(d.min)}"><i style="height:${d.min === null ? 0 : (d.min / top) * 100}%">${d.min === null ? '' : `<b>${short(d.min)}</b>`}</i></div>`).join('')}</div>
+    <div class="sleep-x" aria-hidden="true">${days.map((d) => `<span>${d.date === t ? 'Today' : L.DAY_NAMES[L.dow(d.date)].slice(0, 3)}</span>`).join('')}</div><p class="hint"><span class="dash"></span> ${lineLabel}, ${L.fmtDur(line)}</p>`;
+}
+
+function screenHtml(t) {
+  const s = L.screenSummary(state, t), apps = ui.screenApps, auto = ui.screenAllowed, most = apps[0]?.minutes;
+  const any = s.days.some((d) => d.min !== null);
+  const line = s.min === null ? '' : s.over ? `${L.fmtDur(s.over)} over your limit.` : `${L.fmtDur(s.limit - s.min)} left before your limit.`;
+  return `<section class="block screen"><div class="sub"><h2>Screen time</h2>${auto ? '' : '<button type="button" class="btn small" data-act="log-screen">Log screen time</button>'}</div>
+    ${s.min === null ? '' : `<p class="big-line"><strong>${L.fmtDur(s.min)}</strong> today. ${line}</p>`}
+    ${native && !auto ? '<p>BEVY can read this from your phone. Your phone will open a settings page: find BEVY in the list and switch it on.</p><button type="button" class="btn primary" data-act="screen-allow">Allow screen time</button><p class="hint">Is the switch grey? Open your phone’s Settings, Apps, BEVY, tap the three dots at the top, choose Allow restricted settings, then try again.</p>'
+      : native ? '' : `<p>${any ? '' : 'A website cannot see your screen time, so log it here. '}Your phone shows the number in its settings, under Digital Wellbeing on Android or Screen Time on iPhone.</p>`}
+    ${any ? weekChart(s.days, s.limit, t, `Screen time over the last 7 days: ${s.days.filter((d) => d.min !== null).map((d) => `${L.relDay(d.date, t)} ${L.fmtDur(d.min)}`).join(', ')}`, 'Your limit') : ''}
+    ${s.avg === null ? '' : `<p class="hint">Average of the days before today: ${L.fmtDur(s.avg)}.</p>`}
+    ${apps.length ? `<h3>Most used today</h3><ul class="apps">${apps.map((a) => `<li><span>${esc(a.name)}</span><span>${L.fmtDur(a.minutes)}</span><i style="width:${(a.minutes / most) * 100}%"></i></li>`).join('')}</ul>` : ''}
+    <label class="limit">My daily limit <select id="screen-limit">${[...new Set([30, 60, 90, 120, 150, 180, 240, 300, 360, 480, s.limit])].sort((a, b) => a - b).map((m) => `<option value="${m}"${m === s.limit ? ' selected' : ''}>${L.fmtDur(m)}</option>`).join('')}</select></label>
+    ${auto ? '<p class="hint">App names are read only to show this list. BEVY saves just the daily totals, on this phone.</p>' : ''}</section>`;
+}
 
 const PHASE = {
   period: ['Period', 'Rest more if you need to. Shorter study blocks, warm food and an easy walk are enough.'],
@@ -445,6 +466,7 @@ function route() {
   if (h === 'main') return;
   ui.view = NAV.some(([k]) => k === h) ? h : 'today';
   render(); scrollTo(0, 0);
+  if (ui.view === 'wellbeing') readScreen().catch(console.error);
 }
 
 /* ---------- dialogs ---------- */
@@ -662,6 +684,13 @@ const acts = {
       <fieldset class="seg"><legend>How do you feel?</legend>${[['1', 'Tired'], ['2', 'Okay'], ['3', 'Rested']].map(([k, v]) => `<label><input type="radio" name="q" value="${k}"${+k === n.q ? ' checked' : ''}><span>${v}</span></label>`).join('')}</fieldset>
       <div class="btns"><button class="btn primary">Save</button></div></form>`);
   },
+  'log-screen'() {
+    const t = today(), m = state.screen[t] || 0;
+    openDialog('Log screen time', `<form data-form="screen" class="fields"><label>Day <input type="date" name="d" max="${t}" value="${t}" required></label>
+      <div class="pair"><label>Hours <input type="number" name="h" min="0" max="24" value="${Math.floor(m / 60)}" required></label><label>Minutes <input type="number" name="m" min="0" max="59" value="${m % 60}" required></label></div>
+      <div class="btns"><button class="btn primary">Save</button></div></form>`);
+  },
+  'screen-allow'() { native.ScreenTime.openSettings().catch(() => toast('This phone does not offer that setting. You can log screen time yourself.', null, '', 8000)); },
   'cycle-on'() { commit(() => { state.settings.cycleOn = true; }); },
   'period-del'(d) { commit(() => { state.periods = state.periods.filter((x) => x !== d.date); }, 'Date removed.'); },
   'open-review'() {
@@ -799,6 +828,12 @@ const forms = {
     commit(() => { state.sleep[today()] = { bed: fd.get('bed'), wake: fd.get('wake'), q: +fd.get('q') }; });
     toast(`${L.fmtDur(L.sleepMinutes(state.sleep[today()]))} logged.`); dlg.close();
   },
+  screen(f, fd) {
+    const d = fd.get('d'), m = +fd.get('h') * 60 + +fd.get('m');
+    if (d > today()) { toast('Choose today or an earlier day.'); return; }
+    if (m > 1440) { toast('A day only has 24 hours.'); return; }
+    commit(() => { state.screen[d] = m; }, `${L.fmtDur(m)} logged.`); dlg.close();
+  },
   review(f, fd) {
     commit(() => {
       state.reviews[today()] = { mood: +fd.get('mood'), win: fd.get('win').trim() };
@@ -868,6 +903,7 @@ document.addEventListener('change', async (e) => {
     const box = $('.new-area', e.target.closest('.area-pick')), on = e.target.value === '+new';
     box.hidden = !on; $('input', box).required = on; if (on) $('input', box).focus();
   }
+  if (e.target.id === 'screen-limit') commit(() => { state.settings.screenLimit = +e.target.value; }, 'Limit saved.');
   if (e.target.id === 'restore-file' && e.target.files[0]) {
     try {
       const next = L.normalize(JSON.parse(await e.target.files[0].text()));
@@ -921,8 +957,18 @@ async function syncAlarms() {
   have.forEach((id) => want.delete(id));
   if (want.size) await LN.schedule({ notifications: [...want].map(([id, x]) => alarm(x, id)) });
 }
+/** Ask the phone for its screen time. It only answers if the person switched that on. */
+async function readScreen() {
+  if (!native?.ScreenTime || !state.settings.ready) return;
+  const r = await native.ScreenTime.read(), was = JSON.stringify([ui.screenAllowed, ui.screenApps]);
+  ui.screenAllowed = r.allowed; ui.screenApps = r.apps || [];
+  const changed = r.allowed && L.mergeScreen(state, r.days, today());
+  if (changed) save();
+  if ((changed || was !== JSON.stringify([ui.screenAllowed, ui.screenApps])) && !dlg.open && ['today', 'wellbeing'].includes(ui.view) && !document.activeElement?.matches?.('#main input, #main select')) render();
+}
 async function startNative() {
   const { LocalNotifications: LN, App } = native;
+  readScreen().catch(console.error);
   App.addListener('backButton', () => { if (dlg.open) dlg.close(); else if (ui.view !== 'today') location.hash = 'today'; else App.exitApp(); });
   LN.addListener('localNotificationActionPerformed', (e) => {
     const x = e.notification.extra || {};
@@ -963,7 +1009,7 @@ function tick() {
   reminders(before, now);
 }
 setInterval(tick, 5000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); readScreen().catch(console.error); } });
 
 route();
 { // Opened from a reminder's button while the app was closed
