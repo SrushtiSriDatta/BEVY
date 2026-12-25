@@ -70,21 +70,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: screenshots, path: shots, if-no-files-found: ignore }
-  # temporary: lets the screenshots be looked at while the app is being prepared
-  shots:
-    needs: phone-test
-    if: always() && github.ref == 'refs/heads/android-app'
-    runs-on: ubuntu-latest
-    permissions: { contents: write }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with: { name: screenshots, path: /tmp/shots }
-      - run: |
-          git config user.name "Srushti SriDatta"
-          git config user.email "115145743+SrushtiSriDatta@users.noreply.github.com"
-          git checkout --orphan android-shots && git rm -rfq . && cp /tmp/shots/*.png . && git add -- *.png
-          git commit -qm "Phone test screenshots" && git push -f origin android-shots
   release:
     needs: phone-test
     if: github.ref == 'refs/heads/main'
