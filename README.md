@@ -1,37 +1,45 @@
-# BEVY
+<div align="center">
 
 ![BEVY: Be a better version of yourself](icons/bevy-banner.png)
 
-**Open the app:** https://srushtisridatta.github.io/BEVY/
+**The tiny mentor that lives in your phone.** 🌱
 
-A private day planner that works like a mentor. It puts your tasks, routines, weekly goals, groceries, sleep and cycle on one map of the day and tells you what to do now.
+[📱 Get the Android app](https://github.com/SrushtiSriDatta/BEVY/releases/latest/download/BEVY.apk) · [🌐 Open in browser](https://srushtisridatta.github.io/BEVY/)
 
-- **Today:** what to do now, what is next, a timeline, and advice when you have planned too much, two things overlap, or old tasks pile up
-- **Quick add:** type `Study DSA daily 7am for 45m`, `Buy milk tomorrow 6pm` or `Drink water every 2 hours`
-- **Visual map:** every area of your life as a branch, for today or the whole week, with progress and time spent
-- **Calendar, weekly goals, routine streaks, grocery list, sleep log, and optional cycle tracking**
-- **Installable and works offline**
-- **Reminders** while the app is open, with Done and Remind me in 10 minutes, at times you choose
-- **Phone reminders when it is closed** through a calendar file you import into Google Calendar or Apple Calendar
+</div>
 
-## Privacy
+### Hi, I'm Bevy 👋
 
-There is no account, no server and no tracking. Everything stays in your own browser. This repository holds only the code. Backup files contain your personal data, so never commit one here.
+You bring the chaos. I turn it into a map.
 
-Cycle dates are estimates. They are not medical advice and not a method of birth control.
+| You say | I do |
+|---|---|
+| 💧 `Drink water every 2 hours` | Nudge you, all day long |
+| 📚 `Study DSA daily 7am for 45m` | Save the spot and count your streak |
+| 🥛 `Buy milk tomorrow 6pm` | Remember, so you don't have to |
+| 😵 *plans 14 hours of work* | "Let's move two of these to tomorrow." |
+| 😴 *sleeps 4 hours* | Go easy on you today |
 
-## Run it
+I also look after weekly goals, groceries, sleep, your cycle, and a **visual map of your whole life**. 🗺️
 
-It is plain HTML, CSS and JavaScript with no build step.
+### I can keep a secret 🤫
 
-    python -m http.server 8123
+No account. No ads. No tracking. What you tell me stays on your device.
+<br><sub>Cycle dates are only estimates, not medical advice or birth control.</sub>
 
-Then open http://localhost:8123. Run the tests with `node --test` (Node 20 or newer).
+### Peek inside 🔧
 
-## Install it on your phone
+Plain HTML, CSS and JavaScript, wrapped for Android with Capacitor.
 
-Open the link above, then choose **Add to Home Screen** (iPhone, Safari) or **Install app** (Android, Chrome).
+```
+python -m http.server 8123    # run me
+node --test                   # test me
+```
 
-## Host your own copy
+<div align="center">
 
-Fork the repository, then in **Settings, Pages** choose the `main` branch and `/ (root)`.
+Made with 💛 by [Srushti](https://github.com/SrushtiSriDatta)
+
+*Not a perfect you. Just a better version than yesterday.*
+
+</div>
