@@ -89,8 +89,12 @@ try {
 
   // Closed: the process is gone, as when Android clears it from memory
   adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); await wait(1500);
-  adb('shell', 'am', 'kill', APP); await wait(1500);
-  let alive = ''; try { alive = adb('shell', 'pidof', APP).trim(); } catch { /* gone */ }
+  const pid = () => { try { return adb('shell', 'pidof', APP).trim(); } catch { return ''; } };
+  // Android may hold on to an app it has just hidden. "am kill" is what it does when memory runs low;
+  // failing that, end the process directly. Neither is a "force stop", which would cancel the alarms.
+  for (let i = 0; i < 5 && pid(); i++) { adb('shell', 'am', 'kill', APP); await wait(3000); }
+  if (pid()) { adb('shell', 'run-as', APP, 'kill', '-9', pid()); await wait(2000); }
+  const alive = pid();
   assert(!alive, 'the app is fully closed');
   let rang = false; const began = Date.now();
   while (!rang && Date.now() - began < 330e3) { await wait(4000); rang = shade().includes('Call grandma'); }
