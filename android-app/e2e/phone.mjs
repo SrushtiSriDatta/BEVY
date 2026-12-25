@@ -1,4 +1,4 @@
-// Drives the debug build on a running emulator: sets BEVY up, plans a task two minutes
+// Drives the debug build on a running emulator: sets BEVY up, plans a task a few minutes
 // away, closes the app, and checks that the phone still shows the reminder.
 import { execFileSync } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -8,7 +8,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 5e7, timeout: 40e3 });
 const note = (kind, msg) => console.log(`::${kind} title=Phone test::${String(msg).replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
 mkdirSync('shots', { recursive: true });
-setTimeout(() => { note('error', 'Took longer than 9 minutes'); process.exit(1); }, 9 * 60e3).unref();
+setTimeout(() => { note('error', 'Took longer than 11 minutes'); process.exit(1); }, 11 * 60e3).unref();
 const shot = (n) => writeFileSync(`shots/${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7, timeout: 40e3 }));
 const assert = (ok, msg) => { if (!ok) throw new Error(msg); console.log('ok:', msg); };
 
@@ -50,14 +50,16 @@ try {
   shot('2-today');
   assert(shown, 'turning reminders on shows a notification');
 
-  // A task two minutes ahead, typed the way a person would type it
-  const label = await js(`const d=new Date(Date.now()+13e4),t=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
-    const q=document.querySelector('#qa');q.value='Call grandma today '+t;q.form.requestSubmit();await new Promise(r=>setTimeout(r,3000));
-    const p=(await Capacitor.Plugins.LocalNotifications.getPending()).notifications;return JSON.stringify({t,total:p.length,mine:p.filter(n=>n.title==='Call grandma').length})`);
+  // A task a few minutes ahead, typed the way a person would type it
+  const label = await js(`const d=new Date(Date.now()+24e4),t=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+    const q=document.querySelector('#qa');q.value='Call grandma today '+t;q.form.requestSubmit();let p=[];
+    for(let i=0;i<30&&!p.some(n=>n.title==='Call grandma');i++){await new Promise(r=>setTimeout(r,2000));p=(await Capacitor.Plugins.LocalNotifications.getPending()).notifications}
+    return JSON.stringify({t,total:p.length,mine:p.filter(n=>n.title==='Call grandma').length})`);
   console.log(label);
   const { total, mine } = JSON.parse(label);
-  assert(mine === 1 && total > 50, `alarms handed to the phone (${total})`);
+  assert(mine === 1 && total > 50, `alarms handed to the phone (${total}, ${mine} for the new task)`);
   assert(/exact|window=0/i.test(adb('shell', 'dumpsys', 'alarm').split(APP).slice(1).join(' ')), 'alarms are registered with the system');
+  note('notice', label);
 
   const area = await js("location.hash='settings';await new Promise(r=>setTimeout(r,500));document.querySelector('[data-act=area-new]').click();const f=document.querySelector('#dlg form');f.elements.name.value='Garden';f.requestSubmit();return JSON.parse(localStorage['bevy.v1']).settings.areas.map(a=>a.name).join()");
   assert(area === 'Garden', 'a person can add their own area');
@@ -72,8 +74,9 @@ try {
   let alive = ''; try { alive = adb('shell', 'pidof', APP).trim(); } catch { /* gone */ }
   assert(!alive, 'the app is fully closed');
   let rang = false; const began = Date.now();
-  while (!rang && Date.now() - began < 200e3) { await wait(4000); rang = shade().includes('Call grandma'); }
+  while (!rang && Date.now() - began < 330e3) { await wait(4000); rang = shade().includes('Call grandma'); }
   assert(rang, 'the reminder rang while the app was closed');
+  note('notice', `Rang after ${Math.round((Date.now() - began) / 1000)} s with the app closed`);
   adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(2500); shot('4-reminder');
   adb('shell', 'cmd', 'statusbar', 'collapse');
 
