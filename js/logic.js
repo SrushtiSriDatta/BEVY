@@ -1,0 +1,658 @@
+// Planning rules. No DOM and no storage in here, so everything can be unit tested.
+
+export const CATS = {
+  home: 'Household',
+  food: 'Food',
+  grocery: 'Groceries',
+  work: 'Work',
+  study: 'Study',
+  skill: 'New skill',
+  job: 'Job search',
+  potd: 'POTD',
+  health: 'Health',
+  personal: 'Personal',
+};
+// Categories that use up focus. Meals and health habits do not count as load.
+const LOAD_CATS = new Set(['home', 'grocery', 'work', 'study', 'skill', 'job', 'potd']);
+export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const QUICK_MIN = 10; // tasks this short are habits: no clashes, no "missed" nagging
+
+let idCounter = 0;
+export const uid = () => Date.now().toString(36) + (idCounter++).toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* ---------- dates and times ---------- */
+const p2 = (n) => String(n).padStart(2, '0');
+export const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+export const fromIso = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+export const addDays = (s, n) => { const d = fromIso(s); d.setDate(d.getDate() + n); return iso(d); };
+export const diffDays = (a, b) => Math.round((fromIso(b) - fromIso(a)) / 864e5);
+export const dow = (s) => fromIso(s).getDay();
+export const mondayOf = (s) => addDays(s, -((dow(s) + 6) % 7));
+export const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+export const toTime = (m) => { const x = ((Math.round(m) % 1440) + 1440) % 1440; return `${p2(Math.floor(x / 60))}:${p2(x % 60)}`; };
+export function fmtTime(t) {
+  const m = typeof t === 'number' ? ((t % 1440) + 1440) % 1440 : toMin(t);
+  const h = Math.floor(m / 60);
+  return `${h % 12 || 12}:${p2(m % 60)} ${h < 12 ? 'AM' : 'PM'}`;
+}
+export function fmtDur(m) {
+  m = Math.max(0, Math.round(m));
+  const h = Math.floor(m / 60), r = m % 60;
+  if (!h) return `${r} min`;
+  return r ? `${h} h ${r} min` : `${h} h`;
+}
+export const fmtDate = (s, year) => { const d = fromIso(s); return `${d.getDate()} ${MONTHS[d.getMonth()]}${year ? ' ' + d.getFullYear() : ''}`; };
+export function relDay(s, today) {
+  const n = diffDays(today, s);
+  if (n === 0) return 'Today';
+  if (n === 1) return 'Tomorrow';
+  if (n === -1) return 'Yesterday';
+  if (n > 1 && n < 7) return DAY_NAMES[dow(s)];
+  return `${DAY_NAMES[dow(s)].slice(0, 3)}, ${fmtDate(s)}`;
+}
+
+/* ---------- the shape of a day ----------
+   Someone who sleeps at 1 AM still thinks of 12:30 AM as "tonight". When bedtime
+   is after midnight the day rolls over an hour after bedtime instead of at 0:00. */
+export function dayShape(settings) {
+  const wake = toMin(settings.wake);
+  let bed = toMin(settings.bed);
+  let roll = 0;
+  if (bed <= wake) { roll = Math.min(bed + 60, wake); bed += 1440; }
+  return { wake, bed, roll, awake: bed - wake };
+}
+export function clock(settings, now = new Date()) {
+  const { roll } = dayShape(settings);
+  const m = now.getHours() * 60 + now.getMinutes();
+  const d = iso(now);
+  return m < roll ? { date: addDays(d, -1), min: m + 1440 } : { date: d, min: m };
+}
+export const dayMin = (time, settings) => {
+  const m = toMin(time);
+  return m < dayShape(settings).roll ? m + 1440 : m;
+};
+
+/* ---------- tasks and occurrences ----------
+   task: {id,title,cat,date,times[],dur,repeat:none|daily|weekly,days[],until,goalId,star,note,done{},skip{},moved{}}
+   done and moved are keyed "YYYY-MM-DD#index" where index points into times. */
+export const newTask = (x) => ({
+  id: uid(), title: '', cat: 'personal', date: null, times: [], dur: 30, repeat: 'none', days: [],
+  until: null, goalId: null, star: false, note: '', done: {}, skip: {}, moved: {}, ...x,
+});
+
+export function occursOn(t, date) {
+  if (!t.date) return false;
+  if (t.repeat === 'none') return t.date === date;
+  if (date < t.date || (t.until && date > t.until) || t.skip[date]) return false;
+  return t.repeat === 'daily' || t.days.includes(dow(date));
+}
+
+export function occurrences(state, date) {
+  const out = [];
+  for (const t of state.tasks) {
+    if (!occursOn(t, date)) continue;
+    const slots = t.times.length ? t.times : [null];
+    slots.forEach((orig, i) => {
+      const key = `${date}#${i}`;
+      const time = t.moved[key] || orig;
+      const start = time ? dayMin(time, state.settings) : null;
+      out.push({
+        task: t, id: t.id, key, date, i, n: slots.length, time, start,
+        end: start === null ? null : start + t.dur, done: !!t.done[key], quick: t.dur <= QUICK_MIN,
+      });
+    });
+  }
+  return out.sort((a, b) => (a.start ?? 1e9) - (b.start ?? 1e9) || b.task.star - a.task.star || a.task.title.localeCompare(b.task.title));
+}
+
+export const overdue = (state, today) => state.tasks
+  .filter((t) => t.repeat === 'none' && t.date && t.date < today && !isTaskDone(t))
+  .sort((a, b) => (a.date < b.date ? -1 : 1));
+export const isTaskDone = (t) => {
+  const n = Math.max(1, t.times.length);
+  for (let i = 0; i < n; i++) if (!t.done[`${t.date}#${i}`]) return false;
+  return true;
+};
+
+/** Move one occurrence to another date. Repeating tasks get a one-time copy. */
+export function moveOccurrence(state, id, fromDate, i, toDate, time) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t) return;
+  if (t.repeat === 'none' && t.times.length <= 1) {
+    const cur = time ?? t.moved[`${t.date}#0`] ?? t.times[0];
+    t.date = toDate;
+    t.times = cur ? [cur] : [];
+    t.moved = {}; t.done = {};
+    return;
+  }
+  const at = time ?? t.moved[`${fromDate}#${i}`] ?? t.times[i];
+  const copy = newTask({ title: t.title, cat: t.cat, dur: t.dur, star: t.star, note: t.note, goalId: t.goalId, date: toDate, times: at ? [at] : [] });
+  if (t.times.length <= 1) t.skip[fromDate] = true;
+  else if (t.repeat === 'none') {
+    // One of several times on a single day: take that slot out and re-index the rest.
+    const done = {}, moved = {}; let n = 0;
+    t.times.forEach((_, j) => {
+      if (j === i) return;
+      if (t.done[`${t.date}#${j}`]) done[`${t.date}#${n}`] = true;
+      if (t.moved[`${t.date}#${j}`]) moved[`${t.date}#${n}`] = t.moved[`${t.date}#${j}`];
+      n++;
+    });
+    t.times.splice(i, 1); t.done = done; t.moved = moved;
+  } else return; // several times a day, repeating: tomorrow already has its own
+  state.tasks.push(copy);
+}
+
+/** First stretch of `dur` free minutes on a date, at or after `from`. Null if the day is full. */
+export function findSlot(state, date, dur, from, ignoreId) {
+  const { wake, bed } = dayShape(state.settings);
+  const limit = bed - 30;
+  let at = Math.ceil(Math.max(from ?? 0, wake + 30) / 15) * 15;
+  const busy = occurrences(state, date).filter((o) => o.start !== null && !o.quick && !o.done && o.id !== ignoreId);
+  for (const o of busy) {
+    if (at + dur <= o.start) break;
+    if (o.end > at) at = Math.ceil(o.end / 15) * 15;
+  }
+  return at + dur <= limit ? toTime(at) : null;
+}
+
+export function clashes(occs) {
+  const xs = occs.filter((o) => o.start !== null && !o.quick && !o.done);
+  const out = [];
+  for (let a = 0; a < xs.length; a++)
+    for (let b = a + 1; b < xs.length; b++)
+      if (xs[b].start < xs[a].end) out.push([xs[a], xs[b]]);
+  return out;
+}
+
+/* ---------- quick add: turn a sentence into a task ---------- */
+const KEYWORDS = [
+  ['potd', /\b(potd|leetcode|gfg|codeforces|problem of the day|daily problem)\b/i],
+  ['grocery', /\b(grocer(y|ies)|vegetables?|milk|supermarket|buy (food|fruits?|rice|bread|eggs))\b/i],
+  ['job', /\b(job|jobs|resume|cv|interview|apply|application|linkedin|recruiter)\b/i],
+  ['food', /\b(breakfast|lunch|dinner|snack|cook|meal|eat|tiffin)\b/i],
+  ['health', /\b(water|walk|gym|exercise|workout|yoga|run|medicine|tablet|doctor|meditat\w*|sleep|stretch)\b/i],
+  ['home', /\b(clean|laundry|dishes|sweep|mop|tidy|wash|iron|household|trash|bills?)\b/i],
+  ['study', /\b(study|revise|revision|exam|homework|assignment|class|lecture|read|chapter|college)\b/i],
+  ['skill', /\b(learn|practi[cs]e|course|tutorial|skill|guitar)\b/i],
+  ['work', /\b(work|meeting|client|report|office|standup|email|presentation)\b/i],
+];
+export const guessCat = (title) => (KEYWORDS.find(([, re]) => re.test(title)) || ['personal'])[0];
+
+const DAY_RE = 'sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?';
+const FULL_DAY_RE = 'sunday|monday|tuesday|wednesday|thursday|friday|saturday';
+const MONTH_RE = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const dayIdx = (s) => ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(s.slice(0, 3).toLowerCase());
+const monIdx = (s) => MONTHS.findIndex((m) => m.slice(0, 3).toLowerCase() === s.slice(0, 3).toLowerCase());
+
+export function parseQuick(input, settings, now = new Date()) {
+  let s = ` ${input.trim()} `;
+  const { date: today, min: nowMin } = clock(settings, now);
+  const t = { times: [], repeat: 'none', days: [], dur: null, date: null };
+  const take = (re, fn) => {
+    const m = s.match(re);
+    if (!m || fn(m) === false) return false;
+    s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length);
+    return true;
+  };
+
+  if (/\s!+\s/.test(s)) { t.star = true; s = s.replace(/\s!+\s/, ' '); }
+
+  // every 2 hours -> spread across the waking day
+  take(/\bevery\s+(\d+|hour|other hour)\s*(hours?|hrs?|h|minutes?|mins?)?\b/i, (m) => {
+    let step;
+    if (/other/i.test(m[1])) step = 120;
+    else if (/hour/i.test(m[1])) step = 60;
+    else if (m[2]) step = Number(m[1]) * (/^m/i.test(m[2]) ? 1 : 60);
+    else return false;
+    if (step < 30) return false;
+    const { wake, bed } = dayShape(settings);
+    for (let x = wake; x <= bed - 60; x += step) t.times.push(toTime(x));
+    t.repeat = 'daily';
+  });
+
+  take(/\b(every\s?day|daily|each day)\b/i, () => { t.repeat = 'daily'; });
+  take(/\b((every|on)\s+)?(weekdays?)\b/i, () => { t.repeat = 'weekly'; t.days = [1, 2, 3, 4, 5]; });
+  take(/\b(every|on)\s+weekends?\b/i, () => { t.repeat = 'weekly'; t.days = [6, 0]; });
+  take(new RegExp(`\\bevery\\s+((?:${DAY_RE})(?:\\s*(?:,|and|&)?\\s*(?:${DAY_RE}))*)\\b`, 'i'), (m) => {
+    t.repeat = 'weekly';
+    t.days = [...new Set(m[1].match(new RegExp(DAY_RE, 'gi')).map(dayIdx))];
+  });
+
+  // duration, only with "for", or a bare "45 min"
+  const durOf = (n, u) => Math.round(Number(n) * (/^h/i.test(u) ? 60 : 1));
+  take(/\b(?:for\s+)?(\d+)\s*(?:h|hours?|hrs?)\s*(\d+)\s*(?:m|mins?|minutes?)\b/i, (m) => { t.dur = +m[1] * 60 + +m[2]; })
+    || take(/\bfor\s+(?:an?|one)\s+hour\b/i, () => { t.dur = 60; })
+    || take(/\b(?:for\s+)?(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m)\b/i, (m) => { t.dur = durOf(m[1], m[2]); });
+  if (t.dur !== null) t.dur = Math.min(720, Math.max(5, t.dur));
+
+  // dates
+  take(/\bday after tomorrow\b/i, () => { t.date = addDays(today, 2); })
+    || take(/\b(tomorrow|tmrw|tmr)\b/i, () => { t.date = addDays(today, 1); })
+    || take(/\b(today|tonight)\b/i, () => { t.date = today; });
+  const setMD = (d, mo) => {
+    const y = fromIso(today).getFullYear();
+    const mk = (yy) => { const x = new Date(yy, mo, d, 12); return x.getMonth() === mo ? iso(x) : null; };
+    let r = mk(y);
+    if (!r && !(r = mk(y + 1))) return false;
+    if (r < today) r = mk(y + 1) || r;
+    t.date = r;
+  };
+  if (!t.date) {
+    take(new RegExp(`\\b(?:on\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_RE})\\b`, 'i'), (m) => setMD(+m[1], monIdx(m[2])))
+      || take(new RegExp(`\\b(?:on\\s+)?(${MONTH_RE})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*(?::|am|pm))`, 'i'), (m) => setMD(+m[2], monIdx(m[1])))
+      || take(new RegExp(`\\b(?:(?:on|next|this|by)\\s+(${DAY_RE})|(${FULL_DAY_RE}))\\b`, 'i'), (m) => {
+        const want = dayIdx(m[1] || m[2]);
+        t.date = addDays(today, ((want - dow(today) + 7) % 7) || 7);
+      });
+  }
+
+  // clock times, as many as are written
+  const addT = (h, m, ap) => {
+    h = +h; m = +(m || 0);
+    if (m > 59) return false;
+    if (ap) { if (h < 1 || h > 12) return false; h = (h % 12) + (/^p/i.test(ap) ? 12 : 0); }
+    if (h > 23) return false;
+    const v = `${p2(h)}:${p2(m)}`;
+    if (!t.times.includes(v)) t.times.push(v);
+  };
+  const lead = '(?:\\b(?:at|and|by|@)\\s*|[,&@]\\s*)?';
+  while (take(new RegExp(`${lead}\\b(\\d{1,2})(?:[:.](\\d{2}))?\\s*([ap])\\.?m\\b\\.?`, 'i'), (m) => addT(m[1], m[2], m[3])));
+  while (take(new RegExp(`${lead}\\b(\\d{1,2}):(\\d{2})\\b`, 'i'), (m) => addT(m[1], m[2])));
+  take(/\b(?:at\s+)?noon\b/i, () => addT(12, 0));
+  // "at 5" with no am or pm: 1-6 is taken as afternoon, 7-12 as written
+  take(/(?:\bat|@)\s*(\d{1,2})\b/i, (m) => (+m[1] >= 1 && +m[1] <= 6 ? addT(+m[1] + 12, 0) : addT(m[1], 0)));
+  t.times.sort((a, b) => dayMin(a, settings) - dayMin(b, settings));
+
+  let title = s.replace(/\s+/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, '').replace(/\s+(at|on|for|by|and)$/i, '').trim();
+  const catM = title.match(/#(\w+)/);
+  let cat = null;
+  if (catM) {
+    const w = catM[1].toLowerCase();
+    cat = Object.keys(CATS).find((k) => k === w || CATS[k].toLowerCase().replace(/\s/g, '') === w) || null;
+    if (cat) title = title.replace(catM[0], '').replace(/\s+/g, ' ').trim();
+  }
+  title = title || input.trim();
+  t.title = title[0] ? title[0].toUpperCase() + title.slice(1) : '';
+  t.cat = cat || guessCat(title);
+  if (t.dur === null) t.dur = /\bwater\b/i.test(title) ? 5 : 30;
+  t.dateGiven = !!t.date;
+  if (!t.date) {
+    t.date = today;
+    // A one-time task whose time has already gone by means tomorrow.
+    if (t.repeat === 'none' && t.times.length && t.times.every((x) => dayMin(x, settings) < nowMin)) t.date = addDays(today, 1);
+  }
+  return t;
+}
+
+export function describeWhen(t, today) {
+  const sorted = [...t.days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  const when = t.repeat === 'daily' ? 'Every day'
+    : t.repeat === 'weekly' ? (sorted.join() === '1,2,3,4,5' ? 'Weekdays' : `Every ${sorted.map((d) => DAY_NAMES[d].slice(0, 3)).join(', ')}`)
+      : relDay(t.date, today);
+  const at = !t.times.length ? 'any time'
+    : t.times.length > 3 ? `${t.times.length} times, ${fmtTime(t.times[0])} to ${fmtTime(t.times.at(-1))}`
+      : t.times.map(fmtTime).join(', ');
+  return `${when}, ${at}`;
+}
+
+/* ---------- streaks ---------- */
+export function routineStats(state, t, today) {
+  const n = Math.max(1, t.times.length);
+  // A day counts once at least 60% of its times are ticked, so 5 of 8 glasses is a good day.
+  const hit = (d) => { let c = 0; for (let i = 0; i < n; i++) if (t.done[`${d}#${i}`]) c++; return c >= Math.ceil(n * 0.6); };
+  const days = [];
+  let streak = 0, alive = true;
+  for (let k = 0; k < 400; k++) {
+    const d = addDays(today, -k);
+    if (d < t.date) break;
+    const due = occursOn(t, d);
+    const ok = due && hit(d);
+    if (k < 14) days.unshift({ date: d, due, ok });
+    if (alive && due) { if (ok) streak++; else if (k > 0) alive = false; }
+    if (!alive && k >= 14) break;
+  }
+  while (days.length < 14) days.unshift({ date: addDays(today, -days.length), due: false, ok: false });
+  return { streak, days };
+}
+
+/* ---------- goals ---------- */
+export function goalProgress(state, goal, today) {
+  const sessions = [];
+  for (const t of state.tasks) {
+    if (t.goalId !== goal.id) continue;
+    for (let k = 0; k < 7; k++) {
+      const d = addDays(goal.week, k);
+      if (occursOn(t, d)) occurrences({ ...state, tasks: [t] }, d).forEach((o) => sessions.push(o));
+    }
+  }
+  sessions.sort((a, b) => (a.date === b.date ? (a.start ?? 0) - (b.start ?? 0) : a.date < b.date ? -1 : 1));
+  const done = sessions.filter((o) => o.done).length;
+  const target = Math.max(goal.target || 0, 1);
+  const upcoming = sessions.filter((o) => !o.done && o.date >= today).length;
+  return { sessions, done, target, upcoming, short: Math.max(0, target - done - upcoming) };
+}
+
+/* ---------- the visual map ----------
+   Everything planned on the given dates, grouped by area of life. Sessions of one
+   goal and repeats of one task are a single item with a done/total count. */
+export function lifeMap(state, dates) {
+  const areas = Object.fromEntries(Object.keys(CATS).map((cat) => [cat, new Map()]));
+  for (const date of dates) {
+    for (const o of occurrences(state, date)) {
+      const goal = o.task.goalId && state.goals.find((g) => g.id === o.task.goalId);
+      const cat = goal ? goal.cat : o.task.cat;
+      const k = goal ? `g:${goal.id}` : `t:${o.id}`;
+      const it = areas[cat].get(k) || { id: goal ? goal.id : o.id, goal: !!goal, title: goal ? goal.title : o.task.title, star: false, done: 0, total: 0, min: 0, first: o };
+      it.total++; it.done += o.done; it.min += o.task.dur; it.star ||= o.task.star;
+      areas[cat].set(k, it);
+    }
+  }
+  const sum = (xs, f) => xs.reduce((a, x) => a + x[f], 0);
+  const branches = [], empty = [];
+  for (const [cat, m] of Object.entries(areas)) {
+    const items = [...m.values()];
+    if (items.length) branches.push({ cat, items, done: sum(items, 'done'), total: sum(items, 'total'), min: sum(items, 'min') });
+    else empty.push(cat);
+  }
+  return { branches, empty, done: sum(branches, 'done'), total: sum(branches, 'total'), min: sum(branches, 'min') };
+}
+
+/* ---------- sleep ---------- */
+export const sleepMinutes = (n) => (toMin(n.wake) - toMin(n.bed) + 1440) % 1440;
+export const sleepTarget = (settings) => 1440 - dayShape(settings).awake;
+export function sleepSummary(state, today) {
+  const nights = [];
+  for (let k = 6; k >= 0; k--) {
+    const date = addDays(today, -k);
+    const n = state.sleep[date];
+    nights.push({ date, min: n ? sleepMinutes(n) : null, ...(n || {}) });
+  }
+  const logged = nights.filter((n) => n.min !== null);
+  const avg = logged.length ? logged.reduce((a, n) => a + n.min, 0) / logged.length : null;
+  return { nights, avg, logged: logged.length, target: sleepTarget(state.settings) };
+}
+
+/* ---------- menstrual cycle ---------- */
+export function cycleInfo(state, date) {
+  const { settings } = state;
+  const starts = [...new Set(state.periods)].filter((d) => d <= date).sort();
+  if (!settings.cycleOn || !starts.length) return null;
+  const all = [...new Set(state.periods)].sort();
+  const gaps = all.slice(1).map((d, i) => diffDays(all[i], d));
+  const usable = gaps.filter((g) => g >= 15 && g <= 60).slice(-6);
+  const len = usable.length ? Math.round(usable.reduce((a, b) => a + b, 0) / usable.length) : settings.cycleLen;
+  const last = starts.at(-1);
+  const day = diffDays(last, date) + 1;
+  const next = addDays(last, len);
+  const late = Math.max(0, day - 1 - len); // day len+1 is the expected start itself
+  const ovulation = Math.max(settings.periodLen + 2, len - 14);
+  const phase = late ? 'late' : day <= settings.periodLen ? 'period' : day < ovulation - 1 ? 'follicular' : day <= ovulation + 1 ? 'ovulation' : 'luteal';
+  const recent = gaps.slice(-3);
+  const unusual = recent.filter((g) => g < 21 || g > 35).length >= 2;
+  return { day, len, last, next, late, phase, inDays: diffDays(date, next), fromHistory: usable.length, unusual };
+}
+/** 'logged', 'expected' or null, for shading the calendar. */
+export function periodOn(state, date) {
+  const { settings } = state;
+  if (!settings.cycleOn || !state.periods.length) return null;
+  if (state.periods.some((p) => { const n = diffDays(p, date); return n >= 0 && n < settings.periodLen; })) return 'logged';
+  const all = [...state.periods].sort();
+  const info = cycleInfo(state, all.at(-1));
+  if (!info) return null;
+  const n = diffDays(all.at(-1), date);
+  if (n < info.len || n >= info.len * 4) return null;
+  return n % info.len < settings.periodLen ? 'expected' : null;
+}
+
+/* ---------- workload and the mentor ---------- */
+export function capacity(state, date) {
+  let min = state.settings.focusHours * 60;
+  const why = [];
+  const s = state.sleep[date];
+  if (s && sleepMinutes(s) < Math.min(360, sleepTarget(state.settings) - 60)) { min *= 0.75; why.push('you slept less than usual'); }
+  const c = cycleInfo(state, date);
+  if (c && c.day <= 2) { min *= 0.75; why.push('your period just started'); }
+  return { min: Math.round(min), why };
+}
+export const isLoad = (o) => LOAD_CATS.has(o.task.cat) && !o.quick;
+export const loadOf = (occs) => occs.filter(isLoad).reduce((a, o) => a + o.task.dur, 0);
+
+export function dayStatus(state, now = new Date()) {
+  const { date, min } = clock(state.settings, now);
+  const occs = occurrences(state, date);
+  const timed = occs.filter((o) => o.start !== null && !o.done);
+  const current = timed.filter((o) => o.start <= min && min < o.end).at(-1) || null;
+  const next = timed.find((o) => o.start > min) || null;
+  const missed = timed.filter((o) => o.end <= min && !o.quick);
+  const anytime = occs.filter((o) => o.start === null && !o.done);
+  return { date, min, occs, current, next, missed, anytime, done: occs.filter((o) => o.done).length };
+}
+
+/** What the mentor has to say, most useful first. Each item: {id, tone, text, actions:[{label,act,...}]} */
+export function mentor(state, now = new Date()) {
+  const st = dayStatus(state, now);
+  const { date, min, occs } = st;
+  const { wake, bed } = dayShape(state.settings);
+  const tomorrow = addDays(date, 1);
+  const msgs = [];
+  const evening = min >= bed - 90;
+  const night = min >= bed || min < wake - 60;
+
+  if (night) {
+    msgs.push({ id: 'night', tone: 'calm', text: 'It is past your bedtime. Whatever is left can wait until morning; sleep will do more for tomorrow than another hour now.', actions: [] });
+    return msgs;
+  }
+
+  const late = overdue(state, date);
+  if (late.length) {
+    const names = late.slice(0, 2).map((t) => t.title).join(', ');
+    msgs.push({
+      id: 'overdue', tone: 'alert',
+      text: late.length === 1 ? `“${late[0].title}” is left over from ${relDay(late[0].date, date).toLowerCase() === 'yesterday' ? 'yesterday' : fmtDate(late[0].date)}. Give it a new day or let it go.`
+        : `${late.length} tasks are left over from earlier days: ${names}${late.length > 2 ? ' and more' : ''}. Decide once and clear your head.`,
+      actions: [{ label: 'Sort them out', act: 'open-overdue' }],
+    });
+  }
+
+  if (min < wake + 300 && !state.sleep[date]) {
+    msgs.push({ id: 'sleep', tone: 'calm', text: 'How did you sleep? Log it and I will adjust how much to expect from you today.', actions: [{ label: 'Log last night', act: 'log-sleep' }] });
+  }
+
+  // Too much planned
+  const load = loadOf(occs), cap = capacity(state, date);
+  if (load > cap.min && !evening) {
+    const movable = occs.filter((o) => isLoad(o) && !o.done && !o.task.star && o.end !== null && o.end > min && !(o.start <= min))
+      .concat(occs.filter((o) => isLoad(o) && !o.done && !o.task.star && o.start === null))
+      .filter((o) => o.task.cat !== 'work' && o.n === 1)
+      // Moving a daily task to tomorrow would double it up; skip those.
+      .filter((o) => !occursOn(o.task, tomorrow))
+      .sort((a, b) => b.task.dur - a.task.dur);
+    let over = load - cap.min; const pick = [];
+    for (const o of movable) { if (over <= 0) break; pick.push(o); over -= o.task.dur; }
+    const reason = cap.why.length ? ` and ${cap.why.join(' and ')}` : '';
+    msgs.push({
+      id: 'overload', tone: 'alert',
+      text: `You planned ${fmtDur(load)} of focused work${reason}. About ${fmtDur(cap.min)} is realistic today. ${pick.length ? `Moving ${pick.map((o) => `“${o.task.title}”`).join(' and ')} would help.` : 'Shorten one block, or skip one without guilt.'}`,
+      actions: pick.length ? [{ label: 'Move to tomorrow', act: 'move-many', ids: pick.map((o) => `${o.id}|${o.i}`).join(',') }] : [],
+    });
+  }
+
+  // Two things at once
+  const clash = clashes(occs).find(([, b]) => b.end > min);
+  if (clash) {
+    const [a, b] = clash;
+    const loose = a.task.star || !b.task.star ? b : a;
+    const slot = findSlot(state, date, loose.task.dur, Math.max(min, (loose === b ? a : b).end), loose.id);
+    msgs.push({
+      id: 'clash', tone: 'alert',
+      text: `“${a.task.title}” and “${b.task.title}” overlap at ${fmtTime(b.start)}.`,
+      actions: slot ? [{ label: `Move “${loose.task.title}” to ${fmtTime(slot)}`, act: 'retime', id: loose.id, key: loose.key, time: slot }] : [],
+    });
+  }
+
+  // Goals that cannot be reached with what is scheduled
+  const week = mondayOf(date);
+  for (const g of state.goals.filter((x) => x.week === week)) {
+    const p = goalProgress(state, g, date);
+    if (!p.short) continue;
+    const dur = p.sessions[0]?.task.dur || 45;
+    let day = date, slot = findSlot(state, day, dur, min + 15);
+    while (!slot && day < addDays(week, 6)) { day = addDays(day, 1); slot = findSlot(state, day, dur, wake + 60); }
+    if (!slot) continue;
+    msgs.push({
+      id: 'goal', tone: 'calm',
+      text: `“${g.title}” is at ${p.done} of ${p.target} this week and needs ${p.short} more session${p.short > 1 ? 's' : ''} on the calendar.`,
+      actions: [{ label: `Add one ${relDay(day, date).toLowerCase() === 'today' ? 'today' : relDay(day, date)}, ${fmtTime(slot)}`, act: 'goal-session', id: g.id, date: day, time: slot, dur }],
+    });
+    break;
+  }
+
+  // Cycle
+  const c = cycleInfo(state, date);
+  if (c && !c.late && c.inDays > 0 && c.inDays <= 3) {
+    const have = state.groceries.some((g) => /pads?|period|tampon/i.test(g.name) && !g.done);
+    msgs.push({
+      id: 'cycle', tone: 'calm', text: `Your period may start in about ${c.inDays} day${c.inDays > 1 ? 's' : ''}. Keep the next few days a little lighter and check your supplies.`,
+      actions: have ? [] : [{ label: 'Add to groceries', act: 'add-supplies' }],
+    });
+  }
+
+  if (evening) {
+    if (!state.reviews[date]) msgs.unshift({ id: 'review', tone: 'calm', text: `You finished ${st.done} of ${occs.length} today. Take one minute to close the day, then rest.`, actions: [{ label: 'Review my day', act: 'open-review' }] });
+  } else if (occs.length && st.done === occs.length) {
+    msgs.unshift({ id: 'alldone', tone: 'good', text: 'Everything on today’s map is done. Rest is part of the plan too.', actions: [] });
+  } else if (!occs.length) {
+    msgs.unshift({ id: 'empty', tone: 'calm', text: 'Nothing is planned today. Pick the one thing you would be glad to have finished by tonight and add it above.', actions: [] });
+  }
+
+  if (!msgs.length) {
+    const star = occs.find((o) => o.task.star && !o.done);
+    const text = star ? `If you only do one thing today, make it “${star.task.title}”${star.time ? ` at ${fmtTime(star.start)}` : ''}.`
+      : st.missed.length ? `${st.missed.length === 1 ? `“${st.missed[0].task.title}” slipped` : `${st.missed.length} things slipped`} earlier. Pick up from now; you do not need to catch up on everything.`
+        : 'Your day fits the time you have. Follow the map one block at a time.';
+    msgs.push({ id: 'steady', tone: 'good', text, actions: [] });
+  }
+  return msgs.slice(0, 3);
+}
+
+/* ---------- first-run routines ---------- */
+export const PRESETS = [
+  { id: 'water', label: 'Drink water every 2 hours', title: 'Drink water', cat: 'health', dur: 5, every: 120, on: true },
+  { id: 'meals', label: 'Breakfast, lunch and dinner', on: true, multi: [['Breakfast', 60, 30], ['Lunch', 390, 45], ['Dinner', 810, 45]], cat: 'food' },
+  { id: 'potd', label: 'Problem of the day (POTD)', title: 'Solve POTD', cat: 'potd', dur: 45, at: 120, on: true },
+  { id: 'work', label: 'Work or classes, weekdays', title: 'Work or classes', cat: 'work', dur: 180, at: 180, days: [1, 2, 3, 4, 5], on: true },
+  { id: 'study', label: 'Study', title: 'Study', cat: 'study', dur: 90, at: 480, on: true },
+  { id: 'skill', label: 'Learn a new skill, weekdays', title: 'Learn a new skill', cat: 'skill', dur: 45, at: 600, days: [1, 2, 3, 4, 5], on: true },
+  { id: 'job', label: 'Job applications, weekdays', title: 'Job applications', cat: 'job', dur: 45, at: 660, days: [1, 2, 3, 4, 5], on: true },
+  { id: 'home', label: 'Household work', title: 'Household work', cat: 'home', dur: 30, at: 720, on: true },
+  { id: 'walk', label: 'Walk or exercise', title: 'Walk or exercise', cat: 'health', dur: 30, at: 765, on: false },
+  { id: 'grocery', label: 'Buy groceries on Saturday', title: 'Buy groceries', cat: 'grocery', dur: 60, at: 270, days: [6], on: true },
+];
+export function buildRoutines(ids, settings, today) {
+  const { wake, bed, awake } = dayShape(settings);
+  const scale = Math.min(1, awake / 960);
+  const at = (off) => toTime(Math.min(wake + Math.round((off * scale) / 15) * 15, bed - 60));
+  const out = [];
+  for (const p of PRESETS.filter((x) => ids.includes(x.id))) {
+    const base = { cat: p.cat, date: today, repeat: p.days ? 'weekly' : 'daily', days: p.days || [] };
+    if (p.multi) p.multi.forEach(([title, off, dur]) => out.push(newTask({ ...base, title, dur, times: [at(off)] })));
+    else if (p.every) {
+      const times = [];
+      for (let x = wake; x <= bed - 60; x += p.every) times.push(toTime(x));
+      out.push(newTask({ ...base, title: p.title, dur: p.dur, times }));
+    } else out.push(newTask({ ...base, title: p.title, dur: p.dur, times: [at(p.at)] }));
+  }
+  return out;
+}
+
+/* ---------- calendar file (.ics) so the phone can ring ---------- */
+const icsEsc = (s) => String(s).replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+function fold(line) {
+  const enc = new TextEncoder(); let out = '', cur = '', size = 0;
+  for (const ch of line) {
+    const n = enc.encode(ch).length;
+    if (size + n > 73) { out += cur + '\r\n '; cur = ''; size = 0; }
+    cur += ch; size += n;
+  }
+  return out + cur;
+}
+export function buildIcs(state, now = new Date()) {
+  const { roll } = dayShape(state.settings);
+  const today = clock(state.settings, now).date;
+  const stamp = now.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  const shift = (time) => (toMin(time) < roll ? 1 : 0); // after-midnight times fall on the next calendar date
+  const dt = (date, time) => `${addDays(date, shift(time)).replace(/-/g, '')}T${time.replace(':', '')}00`;
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Daymap//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Daymap'];
+  const event = (id, t, date, time, extra = []) => L.push('BEGIN:VEVENT', `UID:${id}@daymap`, `DTSTAMP:${stamp}`,
+    `DTSTART:${dt(date, time)}`, `DURATION:PT${t.dur}M`, `SUMMARY:${icsEsc(t.title)}`, `CATEGORIES:${icsEsc(CATS[t.cat] || 'Personal')}`,
+    ...(t.note ? [`DESCRIPTION:${icsEsc(t.note)}`] : []), ...extra,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(t.title)}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT');
+  let count = 0;
+  for (const t of state.tasks) {
+    t.times.forEach((time, i) => {
+      if (t.repeat === 'none') {
+        const key = `${t.date}#${i}`;
+        if (t.date < today || t.done[key]) return;
+        event(`${t.id}-${i}`, t, t.date, t.moved[key] || time); count++;
+        return;
+      }
+      let start = t.date > today ? t.date : today;
+      for (let k = 0; k < 8 && !(t.repeat === 'daily' || t.days.includes(dow(start))); k++) start = addDays(start, 1);
+      if ((t.until && start > t.until) || (t.repeat === 'weekly' && !t.days.length)) return;
+      const until = t.until ? `;UNTIL=${dt(t.until, time)}` : '';
+      const rule = t.repeat === 'daily' ? `RRULE:FREQ=DAILY${until}`
+        : `RRULE:FREQ=WEEKLY${until};BYDAY=${t.days.map((d) => DAYS[(d + shift(time)) % 7]).join(',')}`;
+      const moved = Object.entries(t.moved).filter(([k]) => k.endsWith(`#${i}`) && k.slice(0, 10) >= start && !t.skip[k.slice(0, 10)]);
+      const ex = [...Object.keys(t.skip).filter((d) => d >= start), ...moved.map(([k]) => k.slice(0, 10))];
+      event(`${t.id}-${i}`, t, start, time, [rule, ...ex.map((d) => `EXDATE:${dt(d, time)}`)]); count++;
+      moved.forEach(([k, v]) => { event(`${t.id}-${i}-${k.slice(0, 10)}`, t, k.slice(0, 10), v); count++; });
+    });
+  }
+  L.push('END:VCALENDAR');
+  return { text: L.map(fold).join('\r\n') + '\r\n', count };
+}
+
+/* ---------- saved data ---------- */
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, ready: false, lastBackup: null };
+export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS }, tasks: [], goals: [], groceries: [], sleep: {}, periods: [], reviews: {} });
+
+/** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
+export function normalize(raw) {
+  const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.tasks) || !raw.settings) throw new Error('This file is not a Daymap backup.');
+  const isT = (x) => typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
+  const isD = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && iso(fromIso(x)) === x;
+  const num = (x, lo, hi, d) => (Number.isFinite(+x) && x !== null && x !== '' ? Math.min(hi, Math.max(lo, Math.round(+x))) : d);
+  const str = (x, n) => String(x ?? '').slice(0, n);
+  const idOk = (x) => (typeof x === 'string' && /^[\w-]{1,40}$/.test(x) ? x : uid());
+  const keep = (o, kOk, vOk) => Object.fromEntries(Object.entries(obj(o)).filter(([k, v]) => kOk(k) && vOk(v)));
+  const occKey = (k) => isD(k.slice(0, 10)) && /^#\d+$/.test(k.slice(10));
+  const s = obj(raw.settings), D = DEFAULT_SETTINGS;
+  const list = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []);
+  const wake = isT(s.wake) ? s.wake : D.wake, bed = isT(s.bed) && s.bed !== wake ? s.bed : D.bed;
+  return {
+    v: 1,
+    settings: {
+      name: str(s.name, 40), wake, bed,
+      focusHours: num(s.focusHours, 1, 16, 8), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
+      theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
+    },
+    tasks: list(raw.tasks).filter((t) => isD(t.date) && t.title).map((t) => {
+      const days = (Array.isArray(t.days) ? t.days : []).filter((d) => Number.isInteger(d) && d >= 0 && d < 7);
+      return {
+        id: idOk(t.id), title: str(t.title, 120), cat: CATS[t.cat] ? t.cat : 'personal', date: t.date,
+        times: (Array.isArray(t.times) ? t.times : []).filter(isT).slice(0, 24), dur: num(t.dur, 1, 720, 30),
+        repeat: t.repeat === 'daily' || (t.repeat === 'weekly' && days.length) ? t.repeat : 'none', days,
+        until: isD(t.until) ? t.until : null, goalId: t.goalId ? idOk(t.goalId) : null, star: !!t.star, note: str(t.note, 1000),
+        done: keep(t.done, occKey, Boolean), skip: keep(t.skip, isD, Boolean), moved: keep(t.moved, occKey, isT),
+      };
+    }),
+    goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: CATS[g.cat] ? g.cat : 'personal', week: g.week, target: num(g.target, 1, 50, 1) })),
+    groceries: list(raw.groceries).filter((g) => g.name).map((g) => ({ id: idOk(g.id), name: str(g.name, 80), done: !!g.done })),
+    sleep: Object.fromEntries(Object.entries(obj(raw.sleep)).filter(([k, v]) => isD(k) && v && isT(v.bed) && isT(v.wake)).map(([k, v]) => [k, { bed: v.bed, wake: v.wake, q: num(v.q, 1, 3, 2) }])),
+    periods: [...new Set((Array.isArray(raw.periods) ? raw.periods : []).filter(isD))].sort(),
+    reviews: Object.fromEntries(Object.entries(obj(raw.reviews)).filter(([k, v]) => isD(k) && v).map(([k, v]) => [k, { mood: num(v.mood, 1, 4, 3), win: str(v.win, 300) }])),
+  };
+}

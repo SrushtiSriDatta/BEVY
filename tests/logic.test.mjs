@@ -1,0 +1,189 @@
+// Run with: node --test
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as L from '../js/logic.js';
+
+const S = { ...L.DEFAULT_SETTINGS };
+const NOW = new Date(2026, 11, 25, 10, 0); // Friday 25 Dec 2026, 10:00
+const T = '2026-12-25';
+const q = (s, now = NOW, set = S) => L.parseQuick(s, set, now);
+const mk = (tasks = [], extra = {}) => ({ ...L.emptyState(), tasks: tasks.map(L.newTask), ...extra });
+
+test('quick add: date, time, category', () => {
+  const t = q('buy milk tomorrow 6pm');
+  assert.deepEqual([t.title, t.date, t.times, t.cat], ['Buy milk', '2026-12-26', ['18:00'], 'grocery']);
+  assert.deepEqual([q('meeting on monday at 11:30').date, q('meeting on monday at 11:30').times], ['2026-12-28', ['11:30']]);
+  assert.equal(q('submit report 5 jan').date, '2027-01-05');
+  assert.equal(q('exam march 5 9am').date, '2027-03-05');
+  assert.deepEqual(q('exam march 5 9am').times, ['09:00']);
+  assert.deepEqual(q('call mom at 5').times, ['17:00']);
+});
+test('quick add: repeats and durations', () => {
+  const t = q('study DSA daily 7am for 45m');
+  assert.deepEqual([t.title, t.repeat, t.times, t.dur, t.cat], ['Study DSA', 'daily', ['07:00'], 45, 'study']);
+  const w = q('gym every mon, wed and fri 6:30pm for 1 hour');
+  assert.deepEqual([w.title, w.days, w.times, w.dur], ['Gym', [1, 3, 5], ['18:30'], 60]);
+  assert.deepEqual(q('standup weekdays 10am').days, [1, 2, 3, 4, 5]);
+  assert.equal(q('course 1h 30m').dur, 90);
+  const m = q('take medicine daily 9am, 2pm and 9pm');
+  assert.deepEqual([m.title, m.times], ['Take medicine', ['09:00', '14:00', '21:00']]);
+});
+test('quick add: water every 2 hours spreads over the waking day', () => {
+  const t = q('drink water every 2 hours');
+  assert.deepEqual([t.title, t.repeat, t.times[0], t.times.at(-1), t.times.length, t.dur], ['Drink water', 'daily', '06:30', '20:30', 8, 5]);
+});
+test('quick add: a time already gone means tomorrow; ordinary words survive', () => {
+  assert.equal(q('call bank 8am').date, '2026-12-26');
+  assert.equal(q('call bank 11am').date, T);
+  assert.equal(q('read chapter 5').title, 'Read chapter 5');
+  assert.deepEqual(q('read chapter 5').times, []);
+  assert.equal(q('plan birthday !').star, true);
+  assert.equal(q('fix bike #home').cat, 'home');
+  assert.equal(q('tomorrow').title, 'Tomorrow');
+});
+test('repeat rules, skips and end dates', () => {
+  const t = L.newTask({ title: 'x', date: T, repeat: 'weekly', days: [1, 5], until: '2027-01-05' });
+  assert.equal(L.occursOn(t, T), true);
+  assert.equal(L.occursOn(t, '2026-12-26'), false);
+  assert.equal(L.occursOn(t, '2026-12-21'), false);
+  assert.equal(L.occursOn(t, '2027-01-08'), false);
+  t.skip['2026-12-28'] = true;
+  assert.equal(L.occursOn(t, '2026-12-28'), false);
+});
+test('moving a repeating occurrence leaves the routine alone', () => {
+  const s = mk([{ title: 'Job', date: T, repeat: 'weekly', days: [5], times: ['17:00'] }]);
+  L.moveOccurrence(s, s.tasks[0].id, T, 0, '2026-12-26');
+  assert.equal(L.occurrences(s, T).length, 0);
+  assert.equal(L.occurrences(s, '2026-12-26')[0].time, '17:00');
+  assert.equal(L.occurrences(s, '2027-01-01').length, 1);
+});
+test('moving one slot of a multi-time task keeps the others ticked correctly', () => {
+  const s = mk([{ title: 'Pills', date: T, times: ['08:00', '12:00', '20:00'], done: { [`${T}#0`]: true, [`${T}#2`]: true } }]);
+  L.moveOccurrence(s, s.tasks[0].id, T, 1, '2026-12-26');
+  assert.deepEqual(L.occurrences(s, T).map((o) => [o.time, o.done]), [['08:00', true], ['20:00', true]]);
+  assert.equal(L.occurrences(s, '2026-12-26')[0].time, '12:00');
+});
+test('bedtime after midnight belongs to the same day', () => {
+  const owl = { ...S, wake: '09:00', bed: '01:00' };
+  assert.deepEqual(L.clock(owl, new Date(2026, 11, 26, 0, 30)), { date: T, min: 1470 });
+  assert.equal(L.clock(owl, new Date(2026, 11, 26, 2, 30)).date, '2026-12-26');
+  const s = { ...mk([{ title: 'late', date: T, times: ['00:15'] }, { title: 'early', date: T, times: ['10:00'] }]), settings: owl };
+  assert.deepEqual(L.occurrences(s, T).map((o) => o.task.title), ['early', 'late']);
+  assert.match(L.buildIcs(s, NOW).text, /DTSTART:20261226T001500/);
+  assert.equal(L.sleepTarget(owl), 480);
+});
+test('current, next and missed', () => {
+  const s = mk([
+    { title: 'A', date: T, times: ['08:00'], dur: 60 }, { title: 'B', date: T, times: ['09:30'], dur: 60 },
+    { title: 'Water', date: T, times: ['08:30'], dur: 5 }, { title: 'C', date: T, times: ['12:00'] },
+  ]);
+  const d = L.dayStatus(s, NOW);
+  assert.deepEqual([d.current.task.title, d.next.task.title, d.missed.map((o) => o.task.title)], ['B', 'C', ['A']]);
+});
+test('free slot search avoids busy blocks and bedtime', () => {
+  const s = mk([{ title: 'A', date: T, times: ['10:00'], dur: 90 }, { title: 'B', date: T, times: ['12:00'], dur: 60 }]);
+  assert.equal(L.findSlot(s, T, 30, 600), '11:30');
+  assert.equal(L.findSlot(s, T, 60, 600), '13:00');
+  assert.equal(L.findSlot(s, T, 60, 1330), null);
+});
+test('mentor: overload names something movable, and less sleep lowers capacity', () => {
+  const s = mk([
+    { title: 'Work', cat: 'work', date: T, times: ['11:00'], dur: 360 },
+    { title: 'Deep clean', cat: 'home', date: T, times: ['17:00'], dur: 120 },
+  ], { sleep: { [T]: { bed: '02:00', wake: '06:30', q: 1 } } });
+  const m = L.mentor(s, NOW).find((x) => x.id === 'overload');
+  assert.match(m.text, /6 h is realistic/);
+  assert.equal(m.actions[0].ids, `${s.tasks[1].id}|0`);
+  s.sleep = {};
+  assert.equal(L.mentor(s, NOW).some((x) => x.id === 'overload'), false);
+});
+test('mentor: clash offers a slot that really is free', () => {
+  const s = mk([{ title: 'A', date: T, times: ['11:00'], dur: 60 }, { title: 'B', date: T, times: ['11:30'], dur: 60 }], { sleep: { [T]: { bed: '22:30', wake: '06:30', q: 3 } } });
+  const a = L.mentor(s, NOW).find((x) => x.id === 'clash').actions[0];
+  assert.equal(a.time, '12:00');
+  s.tasks[1].moved[a.key] = a.time;
+  assert.equal(L.clashes(L.occurrences(s, T)).length, 0);
+});
+test('mentor: after bedtime it only tells you to sleep', () => {
+  const m = L.mentor(mk([{ title: 'old', date: '2026-12-20' }]), new Date(2026, 11, 25, 23, 0));
+  assert.deepEqual(m.map((x) => x.id), ['night']);
+});
+test('goal progress and shortfall', () => {
+  const s = mk([], { goals: [{ id: 'g', title: 'DSA', cat: 'study', week: '2026-12-21', target: 3 }] });
+  s.tasks.push(L.newTask({ title: 'DSA', goalId: 'g', date: '2026-12-22', times: ['09:00'], done: { '2026-12-22#0': true } }));
+  s.tasks.push(L.newTask({ title: 'DSA', goalId: 'g', date: '2026-12-24', times: ['09:00'] }));
+  const p = L.goalProgress(s, s.goals[0], T);
+  assert.deepEqual([p.done, p.target, p.upcoming, p.short], [1, 3, 0, 2]);
+});
+test('streak survives an unfinished today and days off', () => {
+  const t = L.newTask({ title: 'x', date: '2026-12-14', repeat: 'weekly', days: [1, 2, 3, 4, 5] });
+  for (const d of ['21', '22', '23', '24', '18']) t.done[`2026-12-${d}#0`] = true;
+  const r = L.routineStats(mk(), t, T);
+  assert.equal(r.streak, 5);
+  assert.equal(r.days.length, 14);
+  assert.equal(r.days.at(-1).date, T);
+  assert.equal(new Set(r.days.map((d) => d.date)).size, 14);
+});
+test('cycle estimates learn from history and report lateness', () => {
+  const s = mk([], { periods: ['2026-10-01', '2026-10-31', '2026-11-30'] });
+  s.settings.cycleOn = true;
+  const c = L.cycleInfo(s, T);
+  assert.deepEqual([c.len, c.day, c.next, c.inDays], [30, 26, '2026-12-30', 5]);
+  assert.equal(L.cycleInfo(s, '2027-01-02').late, 3);
+  assert.equal(L.periodOn(s, '2026-12-01'), 'logged');
+  assert.equal(L.periodOn(s, '2026-12-31'), 'expected');
+  assert.equal(L.periodOn(s, '2026-12-20'), null);
+  s.settings.cycleOn = false;
+  assert.equal(L.cycleInfo(s, T), null);
+});
+test('sleep length crosses midnight', () => {
+  assert.equal(L.sleepMinutes({ bed: '23:15', wake: '06:45' }), 450);
+  assert.equal(L.sleepMinutes({ bed: '01:00', wake: '08:00' }), 420);
+});
+test('calendar file: repeats, exceptions, escaping, line length, no cycle data', () => {
+  const s = mk([
+    { title: 'Water, cold; fresh', date: '2026-12-01', repeat: 'daily', times: ['08:00', '10:00'], dur: 5, skip: { '2026-12-27': true }, moved: { '2026-12-26#1': '11:00' } },
+    { title: 'पानी '.repeat(20), date: T, times: ['20:00'] }, { title: 'old', date: '2026-12-01', times: ['08:00'] },
+  ], { periods: ['2026-12-20'] });
+  const { text, count } = L.buildIcs(s, NOW);
+  assert.equal(count, 4);
+  assert.match(text, /SUMMARY:Water\\, cold\\; fresh/);
+  assert.match(text, /DTSTART:20261225T080000/);
+  assert.match(text, /EXDATE:20261227T100000/);
+  assert.match(text, /EXDATE:20261226T100000/);
+  assert.match(text, /DTSTART:20261226T110000/);
+  assert.doesNotMatch(text, /period|cycle/i);
+  assert.ok(text.split('\r\n').every((l) => Buffer.byteLength(l) <= 75));
+});
+test('starter routines fit without clashes for early birds and night owls', () => {
+  for (const [wake, bed] of [['06:30', '22:30'], ['05:00', '21:00'], ['09:00', '01:00'], ['08:00', '23:59']]) {
+    const s = mk(); Object.assign(s.settings, { wake, bed });
+    s.tasks = L.buildRoutines(L.PRESETS.map((p) => p.id), s.settings, T);
+    for (const d of [T, '2026-12-26']) {
+      const occ = L.occurrences(s, d);
+      assert.equal(L.clashes(occ).length, 0, `${wake} ${d}`);
+      assert.ok(L.loadOf(occ) <= 480);
+    }
+  }
+});
+test('backup round trip, and hostile or broken files are cleaned or refused', () => {
+  const s = mk([{ title: 'A', date: T, times: ['10:00'], done: { [`${T}#0`]: true } }], { periods: [T] });
+  assert.deepEqual(L.normalize(JSON.parse(JSON.stringify(s))), s);
+  assert.throws(() => L.normalize({ hello: 1 }));
+  assert.throws(() => L.normalize(null));
+  const bad = L.normalize({ settings: { wake: '99:99', bed: 5 }, tasks: [{ id: '"><img>', title: 'x', date: T, cat: 'nope', times: ['25:00', '10:00'] }, { title: 'no date' }] });
+  assert.equal(bad.tasks.length, 1);
+  assert.match(bad.tasks[0].id, /^[\w-]+$/);
+  assert.deepEqual([bad.tasks[0].cat, bad.tasks[0].times, bad.settings.wake], ['personal', ['10:00'], '06:30']);
+});
+test('visual map groups by area, folds repeats and goal sessions together', () => {
+  const s = mk([
+    { title: 'Water', cat: 'health', date: T, repeat: 'daily', times: ['08:00', '10:00'], dur: 5, done: { [`${T}#0`]: true } },
+    { title: 'DSA', cat: 'personal', goalId: 'g', date: T, dur: 60, done: { [`${T}#0`]: true } },
+    { title: 'DSA', cat: 'study', goalId: 'g', date: '2026-12-26', dur: 60 },
+  ], { goals: [{ id: 'g', title: 'DSA', cat: 'study', week: '2026-12-21', target: 2 }] });
+  const m = L.lifeMap(s, [T, '2026-12-26']);
+  assert.deepEqual(m.branches.map((b) => [b.cat, b.items.length, b.done, b.total, b.min]), [['study', 1, 1, 2, 120], ['health', 1, 1, 4, 20]]);
+  assert.deepEqual([m.done, m.total, m.empty.length], [2, 6, 8]);
+  assert.equal(L.lifeMap(mk(), [T]).branches.length, 0);
+});

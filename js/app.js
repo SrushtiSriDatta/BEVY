@@ -1,0 +1,792 @@
+import * as L from './logic.js';
+
+const KEY = 'daymap.v1';
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+/* ---------- state ---------- */
+function load() {
+  let raw = null;
+  try {
+    raw = localStorage.getItem(KEY);
+    if (raw) return L.normalize(JSON.parse(raw));
+  } catch (e) {
+    console.error(e);
+    try { if (raw) localStorage.setItem(`${KEY}.damaged`, raw); } catch { /* storage is off */ }
+  }
+  return L.emptyState();
+}
+let state = load();
+const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set() };
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) {
+    console.error(e);
+    toast('Could not save. Your browser is blocking storage or it is full.');
+    return false;
+  }
+}
+/** Change state, save, redraw. With a message, offers Undo. */
+function commit(fn, msg, undo = true) {
+  const before = JSON.stringify(state);
+  fn();
+  const ok = save();
+  render();
+  if (msg && ok) toast(msg, undo ? () => { state = L.normalize(JSON.parse(before)); save(); render(); } : null);
+}
+const today = () => L.clock(state.settings).date;
+const findTask = (id) => state.tasks.find((t) => t.id === id);
+
+/* ---------- small pieces ---------- */
+const PATHS = {
+  today: '<path d="M6 21V14h12V7H9V3"/><circle cx="6" cy="21" r="1.6"/><circle cx="9" cy="3.4" r="1.6"/>',
+  map: '<circle cx="12" cy="12" r="3"/><circle cx="4.5" cy="5" r="1.8"/><circle cx="19.5" cy="5" r="1.8"/><circle cx="4.5" cy="19" r="1.8"/><circle cx="19.5" cy="19" r="1.8"/><path d="M9.8 9.8L6 6.4M14.2 9.8L18 6.4M9.8 14.2L6 17.6M14.2 14.2l3.8 3.4"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 2.8V7M16 2.8V7"/>',
+  goals: '<path d="M5 21V4M5 4.5h12.5l-3 4 3 4H5"/>',
+  groceries: '<path d="M3.5 9.5h17l-1.8 10.5H5.3zM8 9.5l3-6M16 9.5l-3-6"/>',
+  wellbeing: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+  settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+const icon = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
+const catOptions = (sel) => Object.entries(L.CATS).map(([k, v]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${v}</option>`).join('');
+const dayToggles = (name, sel = []) => `<div class="days">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label><input type="checkbox" name="${name}" value="${d}"${sel.includes(d) ? ' checked' : ''}><span>${L.DAY_NAMES[d].slice(0, 3)}</span></label>`).join('')}</div>`;
+
+let toastTimer;
+function toast(msg, undo) {
+  const el = $('#toast');
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}`;
+  // A modal dialog covers the page, so the message has to live inside it to be seen.
+  (($('#dlg').open && $('#dlg')) || document.body).append(el);
+  el.classList.add('show');
+  if (undo) $('button', el).onclick = () => { el.classList.remove('show'); undo(); };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), undo ? 7000 : 4000);
+}
+
+/* ---------- timeline ---------- */
+function rowHtml(o, live) {
+  const t = o.task;
+  const isNow = live?.current === o;
+  const late = live && live.missed.includes(o);
+  const time = o.start !== null ? L.fmtTime(o.start) : '';
+  const meta = [L.CATS[t.cat], o.start !== null && !o.quick ? L.fmtDur(t.dur) : '', late ? 'not done yet' : ''].filter(Boolean).join(', ');
+  return `<li class="row cat-${t.cat}${o.done ? ' done' : ''}${o.quick ? ' quick' : ''}${isNow ? ' now' : ''}">
+    <span class="row-time">${time}</span>
+    <button type="button" class="stop" data-act="toggle" data-id="${t.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(t.title)}${time ? ` at ${time}` : ''}, done">${icon('check')}</button>
+    <button type="button" class="row-main" data-act="edit" data-id="${t.id}" data-date="${o.date}">
+      <span class="row-title">${esc(t.title)}${t.star ? '<em class="star">Most important</em>' : ''}</span><span class="row-meta">${meta}</span>
+    </button>
+    ${live && !o.done && !o.quick && o.start !== null ? `<button type="button" class="link" data-act="later" data-id="${t.id}" data-key="${o.key}" aria-label="Do ${esc(t.title)} later">Later</button>` : ''}
+  </li>`;
+}
+
+function timeline(date) {
+  const live = date === today() ? L.dayStatus(state) : null;
+  const occs = live ? live.occs : L.occurrences(state, date);
+  const { wake, bed } = L.dayShape(state.settings);
+  const timed = occs.filter((o) => o.start !== null);
+  const loose = occs.filter((o) => o.start === null);
+  const rows = [];
+  const post = (min, label) => `<li class="row post"><span class="row-time">${L.fmtTime(min)}</span><i class="end"></i><span class="row-main">${label}</span></li>`;
+  let free = wake, placedNow = !live, bedDone = false, waiting = null;
+  const gap = (to) => {
+    waiting = null;
+    if (live && !placedNow && live.min > free) { waiting = to; return; } // belongs after the "now" marker
+    const from = Math.ceil(Math.max(free, live ? live.min : 0) / 5) * 5;
+    if (date >= today() && to - from >= 45) rows.push(`<li class="row gap"><span class="row-time"></span><i></i><button type="button" class="row-main" data-act="add-at" data-date="${date}" data-time="${L.toTime(from)}">${L.fmtDur(to - from)} free. Add something</button></li>`);
+  };
+  const pushNow = () => {
+    placedNow = true;
+    rows.push(`<li class="nowline"><span class="row-time">${L.fmtTime(live.min)}</span><i></i><span>Now</span></li>`);
+    if (waiting) gap(waiting);
+  };
+  const early = timed.filter((o) => o.start < wake);
+  const rest = timed.filter((o) => o.start >= wake);
+  let folded = 0; // leading rows that are already behind us
+  const past = (o) => { if (live && live.current !== o && (o.done ? o.start : o.end) <= live.min && folded === rows.length - 1) folded++; };
+  for (const o of early) { if (!placedNow && live.min < o.start) pushNow(); rows.push(rowHtml(o, live)); past(o); }
+  if (!placedNow && live.min < wake) pushNow();
+  rows.push(post(wake, 'Wake up'));
+  if (live && live.min >= wake && folded === rows.length - 1) folded++;
+  const blocks = rest.filter((o) => !o.quick && o.start < bed);
+  const nextBlock = (from) => blocks.find((o) => o.start >= from)?.start ?? bed;
+  gap(nextBlock(wake));
+  for (const o of rest) {
+    if (!bedDone && o.start >= bed) { if (!placedNow && live.min < bed) pushNow(); rows.push(post(bed, 'Bedtime')); bedDone = true; }
+    if (!placedNow && live.min < o.start) pushNow();
+    rows.push(rowHtml(o, live)); past(o);
+    if (!o.quick && !bedDone) { free = Math.max(free, o.end); gap(blocks[blocks.indexOf(o) + 1]?.start ?? bed); }
+  }
+  if (!bedDone) {
+    if (!placedNow && live.min < bed) pushNow();
+    rows.push(post(bed, 'Bedtime'));
+  }
+  if (!placedNow) pushNow();
+  if (folded > 3) {
+    const open = live.missed.length;
+    const done = timed.filter((o) => o.done && o.start <= live.min).length;
+    const label = ui.showEarlier ? 'Hide earlier today' : `Earlier today: ${done} done${open ? `, ${open} not done` : ''}. Show`;
+    if (!ui.showEarlier) rows.splice(0, folded);
+    rows.unshift(`<li class="row fold"><span class="row-time"></span><i></i><button type="button" class="row-main" data-act="earlier" aria-expanded="${ui.showEarlier}">${label}</button></li>`);
+  }
+  return `<ol class="line">${rows.join('')}</ol>${loose.length ? `<h3>Any time</h3><ul class="line loose">${loose.map((o) => rowHtml(o, live)).join('')}</ul>` : ''}`;
+}
+
+function ribbon(st) {
+  const { wake, bed, awake } = L.dayShape(state.settings);
+  const pos = (m) => Math.min(100, Math.max(0, ((m - wake) / awake) * 100));
+  const blocks = st.occs.filter((o) => o.start !== null && o.end > wake && o.start < bed).map((o) => {
+    const l = pos(o.start), w = pos(o.end) - l;
+    return `<i class="cat-${o.task.cat}${o.done ? ' done' : ''}${o.quick ? ' quick' : ''}" style="left:${l.toFixed(2)}%;width:${w.toFixed(2)}%"></i>`;
+  }).join('');
+  const ticks = [];
+  for (let h = Math.ceil((wake + 30) / 180) * 180; h <= bed - 30; h += 180) ticks.push(`<span style="left:${pos(h).toFixed(2)}%">${L.fmtTime(h).replace(':00', '')}</span>`);
+  const inDay = st.min >= wake && st.min <= bed;
+  return `<div class="ribbon" aria-hidden="true"><div class="track">${blocks}${inDay ? `<b style="left:${pos(st.min).toFixed(2)}%"></b>` : ''}</div><div class="ticks">${ticks.join('')}</div></div>`;
+}
+
+const quickForm = (date) => `<form class="quick-add" data-form="quick" data-date="${date || ''}" autocomplete="off">
+  <label for="qa">${date ? `Add a task for ${esc(L.relDay(date, today()).replace(/^T/, 't').replace(/^Y/, 'y').replace(/^t(uesday|hursday|ue|hu)/, 'T$1'))}` : 'Add a task in your own words'}</label>
+  <div><input id="qa" name="q" maxlength="160" placeholder="${date ? 'Dentist 4pm for 1 hour' : 'Buy vegetables tomorrow 6pm'}" enterkeyhint="done"><button class="btn primary">Add</button></div>
+  <p class="preview" id="qa-preview" aria-live="polite"></p></form>`;
+
+function nowCard(st) {
+  const { bed } = L.dayShape(state.settings);
+  const o = st.current;
+  if (o) {
+    const pct = Math.round(((st.min - o.start) / o.task.dur) * 100);
+    return `<section class="now-card" aria-label="Right now">
+      <p class="now-when">Now, until ${L.fmtTime(o.end)}</p><h2>${esc(o.task.title)}</h2>
+      <div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
+      <p>${L.fmtDur(o.end - st.min)} left${st.next ? `. Next: ${esc(st.next.task.title)} at ${L.fmtTime(st.next.start)}` : ''}</p>
+      <div class="btns"><button type="button" class="btn sun" data-act="toggle" data-id="${o.id}" data-key="${o.key}">Mark done</button>
+      ${o.quick ? '' : `<button type="button" class="btn ghost" data-act="later" data-id="${o.id}" data-key="${o.key}">Do it later</button>`}</div></section>`;
+  }
+  const n = st.next;
+  const until = n ? n.start : bed;
+  const filler = st.missed.filter((x) => x.task.dur <= until - st.min).at(-1) || st.anytime.find((x) => x.task.dur <= until - st.min);
+  const head = st.min >= bed ? 'Time to sleep' : until - st.min > 0 ? `Free for ${L.fmtDur(until - st.min)}` : 'Free now';
+  return `<section class="now-card" aria-label="Right now">
+    <p class="now-when">Now, ${L.fmtTime(st.min)}</p><h2>${head}</h2>
+    <p>${n ? `Next: ${esc(n.task.title)} at ${L.fmtTime(n.start)}` : 'Nothing else has a set time today.'}</p>
+    ${filler && st.min < bed ? `<p>Good moment for “${esc(filler.task.title)}”.</p><div class="btns"><button type="button" class="btn sun" data-act="start-now" data-id="${filler.id}" data-key="${filler.key}">Start it now</button></div>` : ''}</section>`;
+}
+
+function mentorHtml() {
+  const attrs = (a) => Object.entries(a).filter(([k]) => k !== 'label').map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
+  return `<section class="mentor"><h2>Your mentor says</h2>${L.mentor(state).map((m) => `<div class="msg ${m.tone}"><p>${esc(m.text)}</p>${m.actions.map((a) => `<button type="button" class="btn small" ${attrs(a)}>${esc(a.label)}</button>`).join('')}</div>`).join('')}</section>`;
+}
+
+/* ---------- the visual map ----------
+   Positions are worked out here from fixed row heights, so labels can never land on
+   each other. x is in percent and y in pixels, which lets it stretch without redrawing. */
+function mapHtml(m, name) {
+  const wide = wideMq.matches;
+  const ROW = 50, GAP = 26, MIN = 62;
+  const height = (b) => Math.max(MIN, ui.mapFold.has(b.cat) ? 0 : b.items.length * ROW);
+  const sides = [{ dir: 1, list: [], h: 0 }, { dir: -1, list: [], h: 0 }];
+  if (wide) {
+    // Biggest areas first, each to the emptier side, then back to the usual order.
+    [...m.branches].sort((a, b) => height(b) - height(a)).forEach((b) => { const s = sides[0].h <= sides[1].h ? sides[0] : sides[1]; s.list.push(b); s.h += height(b) + GAP; });
+    sides.forEach((s) => s.list.sort((a, b) => m.branches.indexOf(a) - m.branches.indexOf(b)));
+  } else { sides[0].list = m.branches; sides[0].h = m.branches.reduce((a, b) => a + height(b) + GAP, 0); }
+  const top = wide ? 0 : 96;
+  const H = Math.max(wide ? 240 : 0, sides[0].h, sides[1].h) + top;
+  const rootY = wide ? H / 2 : 40;
+  const x = wide ? { root: 50, cat: 19, catEdge: 26.5, leaf: 31 } : { root: 6, cat: 12, catEdge: 42, leaf: 50 };
+  const lines = [], nodes = [];
+  let trunkEnd = 0;
+  const curve = (x1, y1, x2, y2, cls, w) => lines.push(`<path class="${cls}" style="stroke-width:${w}px" d="M${x1} ${y1}C${(x1 + x2) / 2} ${y1} ${(x1 + x2) / 2} ${y2} ${x2} ${y2}"/>`);
+  for (const s of sides) {
+    let y = top + (H - top - s.h) / 2 + GAP / 2;
+    for (const b of s.list) {
+      const h = height(b), cy = y + h / 2, fold = ui.mapFold.has(b.cat), c = `cat-${b.cat}`;
+      const at = (p) => (wide ? 50 + s.dir * p : p);
+      const w = Math.min(12, 3 + b.min / 60 / (ui.mapSpan === 'day' ? 0.5 : 3.5)).toFixed(1);
+      if (wide) curve(50, rootY, at(x.cat), cy, c, w);
+      else lines.push(`<path class="${c}" style="stroke-width:${w}px" d="M${x.root} ${cy - 20}Q${x.root} ${cy} ${x.cat} ${cy}"/>`);
+      trunkEnd = cy - 20;
+      const mid = wide ? `left:${at(x.cat)}%;` : `left:${x.cat}%;width:${x.catEdge - x.cat}%;`;
+      nodes.push(`<button type="button" class="m-cat ${c}" style="${mid}top:${cy}px" data-act="map-fold" data-id="${b.cat}" aria-expanded="${!fold}"><strong>${L.CATS[b.cat]}</strong><span>${b.done} of ${b.total}, ${L.fmtDur(b.min)}</span></button>`);
+      if (!fold) b.items.forEach((it, i) => {
+        const ly = cy + (i - (b.items.length - 1) / 2) * ROW, all = it.done === it.total, o = it.first;
+        curve(at(wide ? x.catEdge - 4 : x.catEdge - 2), cy, at(x.leaf), ly, `${c}${all ? ' done' : ''}`, 2);
+        const one = it.total === 1;
+        const stop = one ? `<button type="button" class="stop" data-act="toggle" data-id="${o.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(it.title)}, done">${icon('check')}</button>`
+          : `<span class="ring" style="--p:${Math.round((it.done / it.total) * 100)}%" aria-hidden="true"></span>`;
+        const meta = one ? [ui.mapSpan === 'week' ? L.DAY_NAMES[L.dow(o.date)].slice(0, 3) : '', o.start !== null ? L.fmtTime(o.start) : 'Any time'].filter(Boolean).join(' ') : `${it.done} of ${it.total}`;
+        const body = `<span class="row-title" title="${esc(it.title)}">${esc(it.title)}</span><span class="row-meta">${it.goal ? 'Goal, ' : ''}${meta}${it.star ? ', most important' : ''}</span>`;
+        nodes.push(`<div class="m-leaf ${c}${all ? ' done' : ''}${wide && s.dir < 0 ? ' west' : ''}" style="${wide && s.dir < 0 ? 'right' : 'left'}:${wide ? 50 + x.leaf : x.leaf}%;top:${ly}px">${stop}${it.goal ? `<a class="row-main" href="#goals">${body}</a>` : `<button type="button" class="row-main" data-act="edit" data-id="${o.id}" data-date="${o.date}">${body}</button>`}</div>`);
+      });
+      y += h + GAP;
+    }
+  }
+  if (!wide) lines.unshift(`<path class="trunk" d="M${x.root} ${rootY}V${trunkEnd}"/>`);
+  const pct = m.total ? Math.round((m.done / m.total) * 100) : 0;
+  return `<div class="mind" style="height:${H}px"><svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">${lines.join('')}</svg>
+    <div class="m-root" style="top:${rootY}px;--p:${pct}%"><div><strong>${esc(name)}</strong><span>${pct}% done</span></div></div>${nodes.join('')}</div>`;
+}
+
+/* ---------- views ---------- */
+const views = {
+  today() {
+    const st = L.dayStatus(state);
+    const h = new Date().getHours();
+    const hi = `${h >= 4 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening'}${state.settings.name ? `, ${esc(state.settings.name)}` : ''}`;
+    const habits = st.occs.filter((o) => o.n > 1);
+    const tally = [...new Set(habits.map((o) => o.task))].map((t) => {
+      const mine = habits.filter((o) => o.task === t);
+      const next = mine.find((o) => !o.done && o.start >= st.min - 15);
+      return `<li class="cat-${t.cat}"><div><strong>${esc(t.title)}</strong><span>${mine.filter((o) => o.done).length} of ${mine.length}${next ? `, next at ${L.fmtTime(next.start)}` : ''}</span></div>
+      <div class="pips">${mine.map((o) => `<button type="button" data-act="toggle" data-id="${t.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(t.title)} at ${L.fmtTime(o.start)}"></button>`).join('')}</div></li>`;
+    }).join('');
+    const left = state.groceries.filter((g) => !g.done);
+    return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
+      <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
+      ${ribbon(st)}
+      ${quickForm()}
+      <div class="cols"><div class="side">${nowCard(st)}${mentorHtml()}
+        ${tally ? `<section class="habits"><h2>Through the day</h2><ul>${tally}</ul></section>` : ''}
+        ${left.length ? `<section class="desk"><h2>To buy</h2><p>${left.slice(0, 6).map((g) => esc(g.name)).join(', ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''}. <a href="#groceries">Open list</a></p></section>` : ''}
+      </div><section class="plan" aria-labelledby="map-h"><h2 id="map-h">Today’s map</h2>${timeline(st.date)}</section></div>`;
+  },
+
+  map() {
+    const t = today(), week = ui.mapSpan === 'week', mon = L.mondayOf(t);
+    const m = L.lifeMap(state, week ? Array.from({ length: 7 }, (_, i) => L.addDays(mon, i)) : [t]);
+    const big = [...m.branches].sort((a, b) => b.min - a.min)[0];
+    const span = (k, v) => `<button type="button" class="btn" data-act="map-span" data-n="${k}" aria-pressed="${ui.mapSpan === k}">${v}</button>`;
+    return `<header class="head"><div><p>${week ? `${L.fmtDate(mon)} to ${L.fmtDate(L.addDays(mon, 6))}` : `${L.DAY_NAMES[L.dow(t)]}, ${L.fmtDate(t)}`}</p><h1>Your life, mapped</h1></div><div class="btns span">${span('day', 'Today')}${span('week', 'This week')}</div></header>
+      ${big ? `<p>Most of your time ${week ? 'this week' : 'today'} goes to <strong>${L.CATS[big.cat]}</strong>, ${L.fmtDur(big.min)}. <span class="hint">A thicker branch means more time. Tap an area to fold it.</span></p>${mapHtml(m, state.settings.name || 'You')}`
+        : `<div class="blank"><h2>Nothing is planned ${week ? 'this week' : 'today'}</h2><p>Add a task on the Today page and it grows a branch here.</p></div>`}
+      ${m.empty.length ? `<section class="block"><h2>Areas with nothing planned</h2><p class="hint">That can be a choice. If one matters to you, add something small.</p><div class="btns">${m.empty.map((c) => `<button type="button" class="btn small area cat-${c}" data-act="map-add" data-id="${c}">${icon('plus')}${L.CATS[c]}</button>`).join('')}</div></section>` : ''}`;
+  },
+
+  calendar() {
+    const t = today();
+    ui.calDay ||= t; ui.calMonth ||= ui.calDay.slice(0, 7);
+    const [y, m] = ui.calMonth.split('-').map(Number);
+    const first = `${ui.calMonth}-01`;
+    const start = L.mondayOf(first);
+    const lastDay = L.iso(new Date(y, m, 0, 12));
+    const cells = [];
+    for (let d = start; d <= lastDay || (L.dow(d) !== 1); d = L.addDays(d, 1)) {
+      const occ = L.occurrences(state, d).filter((o) => !o.quick);
+      // One-time things are what you look for in a month; daily routines would drown them.
+      const own = occ.filter((o) => o.task.repeat === 'none');
+      const per = L.periodOn(state, d);
+      cells.push(`<button type="button" class="cell${d.slice(0, 7) !== ui.calMonth ? ' out' : ''}${d === t ? ' is-today' : ''}${per ? ` per-${per}` : ''}" data-act="cal-day" data-date="${d}" aria-pressed="${d === ui.calDay}" aria-label="${L.DAY_NAMES[L.dow(d)]} ${L.fmtDate(d)}, ${plural(own.length, 'one-time task')}, ${plural(occ.length - own.length, 'routine')}${per ? `, period ${per}` : ''}">
+        <b>${+d.slice(8)}</b><span class="names">${own.slice(0, 2).map((o) => `<i class="cat-${o.task.cat}${o.done ? ' done' : ''}">${esc(o.task.title)}</i>`).join('')}${own.length > 2 ? `<u>${own.length - 2} more</u>` : ''}</span>
+        <span class="dots">${own.slice(0, 4).map((o) => `<i class="cat-${o.task.cat}"></i>`).join('')}</span></button>`);
+    }
+    const sel = ui.calDay;
+    const load = L.loadOf(L.occurrences(state, sel));
+    return `<header class="head"><h1>${L.MONTHS[m - 1]} ${y}</h1><div class="btns">
+      <button type="button" class="btn icon" data-act="cal-move" data-n="-1" aria-label="Previous month">${icon('left')}</button>
+      <button type="button" class="btn" data-act="cal-today">Today</button>
+      <button type="button" class="btn icon" data-act="cal-move" data-n="1" aria-label="Next month">${icon('right')}</button></div></header>
+      <div class="cols cal"><section><div class="wk" aria-hidden="true">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<span>${d}</span>`).join('')}</div><div class="grid">${cells.join('')}</div>
+      <p class="hint">The month shows one-time tasks. Pick a day to see its routines too.${state.settings.cycleOn && state.periods.length ? ' <span class="nw"><span class="key logged"></span> Period</span> <span class="nw"><span class="key expected"></span> Expected (estimate)</span>' : ''}</p></section>
+      <section class="plan"><h2>${esc(L.relDay(sel, t))}${Math.abs(L.diffDays(t, sel)) < 7 ? `, ${L.fmtDate(sel)}` : ''}</h2><p class="hint">${load ? `${L.fmtDur(load)} of focused work planned` : 'No focused work planned'}</p>${quickForm(sel)}${timeline(sel)}</section></div>`;
+  },
+
+  goals() {
+    const t = today(), cur = L.mondayOf(t);
+    const w = (ui.goalWeek ||= cur);
+    const goals = state.goals.filter((g) => g.week === w);
+    const cards = goals.map((g) => {
+      const p = L.goalProgress(state, g, t);
+      return `<article class="goal cat-${g.cat}"><header><div><h2>${esc(g.title)}</h2><p>${L.CATS[g.cat]}</p></div><p class="count"><strong>${p.done}</strong> of ${p.target}</p></header>
+        <div class="bar" aria-hidden="true"><i style="width:${Math.min(100, (p.done / p.target) * 100)}%"></i></div>
+        <ul class="sessions">${p.sessions.map((o) => `<li class="${o.done ? 'done' : ''}"><button type="button" class="tick" data-act="toggle" data-id="${o.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${L.DAY_NAMES[L.dow(o.date)]} session done">${icon('check')}</button><button type="button" class="link" data-act="edit" data-id="${o.id}" data-date="${o.date}">${L.DAY_NAMES[L.dow(o.date)].slice(0, 3)}${o.start !== null ? ` ${L.fmtTime(o.start)}` : ''}</button></li>`).join('')}</ul>
+        ${p.done >= p.target ? '<p class="hint">Goal reached. Well done.</p>' : p.short && w >= cur ? `<p class="hint">${plural(p.short, 'session')} still to be placed on the calendar.</p>` : ''}
+        <div class="btns"><button type="button" class="btn small" data-act="add-session" data-id="${g.id}">Add a session</button>
+        <button type="button" class="btn small" data-act="goal-next" data-id="${g.id}">Repeat next week</button>
+        <button type="button" class="link" data-act="goal-del" data-id="${g.id}">Delete</button></div></article>`;
+    }).join('');
+    const routines = state.tasks.filter((x) => x.repeat !== 'none' && (!x.until || x.until >= t)).map((x) => {
+      const s = L.routineStats(state, x, t);
+      return `<li class="cat-${x.cat}"><button type="button" class="row-main" data-act="edit" data-id="${x.id}" data-date="${t}"><span class="row-title">${esc(x.title)}</span><span class="row-meta">${esc(L.describeWhen(x, t))}</span></button>
+        <span class="fort" role="img" aria-label="Last 14 days: done on ${s.days.filter((d) => d.ok).length}">${s.days.map((d) => `<i class="${d.ok ? 'ok' : d.due ? 'due' : ''}" title="${L.fmtDate(d.date)}${d.ok ? ', done' : d.due ? ', not done' : ''}"></i>`).join('')}</span>
+        <span class="streak"><strong>${s.streak}</strong> in a row</span></li>`;
+    }).join('');
+    const wins = Object.entries(state.reviews).filter(([d, r]) => d >= w && d <= L.addDays(w, 6) && r.win).sort();
+    return `<header class="head"><div><p>${w === cur ? 'This week' : w === L.addDays(cur, 7) ? 'Next week' : w === L.addDays(cur, -7) ? 'Last week' : 'Week of'}</p><h1>${L.fmtDate(w)} to ${L.fmtDate(L.addDays(w, 6))}</h1></div><div class="btns">
+      <button type="button" class="btn icon" data-act="week-move" data-n="-7" aria-label="Previous week">${icon('left')}</button>
+      <button type="button" class="btn icon" data-act="week-move" data-n="7" aria-label="Next week">${icon('right')}</button>
+      <button type="button" class="btn primary" data-act="new-goal">New weekly goal</button></div></header>
+      ${goals.length ? `<div class="goals">${cards}</div>` : `<div class="blank"><h2>No goals for this week yet</h2><p>Choose one to three. A goal like “Finish arrays and strings” gets split into sessions, and each session lands on a day.</p></div>`}
+      ${wins.length ? `<section class="block"><h2>Wins this week</h2><ul class="wins">${wins.map(([d, r]) => `<li><strong>${L.DAY_NAMES[L.dow(d)]}</strong> ${esc(r.win)}</li>`).join('')}</ul></section>` : ''}
+      <section class="block"><h2>Routines, last 14 days</h2>${routines ? `<ul class="routines">${routines}</ul>` : '<p>Add a task with “daily” or “every Monday” and it appears here.</p>'}</section>`;
+  },
+
+  groceries() {
+    const a = state.groceries.filter((g) => !g.done), b = state.groceries.filter((g) => g.done);
+    const li = (g) => `<li class="${g.done ? 'done' : ''}"><button type="button" class="tick" data-act="gro-toggle" data-id="${g.id}" aria-pressed="${g.done}" aria-label="${esc(g.name)}, bought">${icon('check')}</button><span>${esc(g.name)}</span><button type="button" class="btn icon plain" data-act="gro-del" data-id="${g.id}" aria-label="Remove ${esc(g.name)}">${icon('x')}</button></li>`;
+    return `<header class="head"><h1>Groceries</h1><div class="btns"><button type="button" class="btn" data-act="plan-trip">Plan a shopping trip</button></div></header>
+      <div class="narrow"><form class="quick-add" data-form="grocery" autocomplete="off"><label for="gq">Add items, separated by commas</label><div><input id="gq" name="q" maxlength="400" placeholder="Rice, tomatoes, curd"><button class="btn primary">Add</button></div></form>
+      ${a.length ? `<ul class="shop">${a.map(li).join('')}</ul>` : `<div class="blank"><h2>${b.length ? 'Everything is bought' : 'Your list is empty'}</h2><p>Add things the moment you notice they are running out.</p></div>`}
+      ${b.length ? `<div class="sub"><h2>Bought</h2><button type="button" class="link" data-act="gro-clear">Clear bought items</button></div><ul class="shop">${b.map(li).join('')}</ul>` : ''}</div>`;
+  },
+
+  wellbeing() {
+    const t = today(), s = L.sleepSummary(state, t), { wake, bed } = L.dayShape(state.settings);
+    const top = Math.max(s.target, ...s.nights.map((n) => n.min || 0)) * 1.12;
+    const gap = s.avg === null ? null : s.target - s.avg;
+    const advice = gap === null ? 'Log a few nights and I can tell you how you are doing.'
+      : gap > 45 ? `You are averaging ${L.fmtDur(gap)} under your target. Tonight, try being in bed 30 minutes earlier, by ${L.fmtTime(bed - 30)}.`
+        : gap > 15 ? 'You are close to your target. Keep the same bedtime for a few nights in a row.' : 'You are meeting your target. Keep these hours, weekends included.';
+    const chart = `<div class="sleep-chart" role="img" aria-label="Sleep over the last 7 nights. The table below has the numbers."><div class="goal-line" style="bottom:${(s.target / top) * 100}%"></div>
+      ${s.nights.map((n) => `<div class="col" title="${n.min === null ? 'Not logged' : `${L.fmtDate(n.date)}: ${L.fmtDur(n.min)}`}"><i style="height:${n.min === null ? 0 : (n.min / top) * 100}%">${n.min === null ? '' : `<b>${Math.floor(n.min / 60)}h${n.min % 60 ? ` ${n.min % 60}` : ''}</b>`}</i></div>`).join('')}</div>
+      <div class="sleep-x" aria-hidden="true">${s.nights.map((n) => `<span>${n.date === t ? 'Today' : L.DAY_NAMES[L.dow(n.date)].slice(0, 3)}</span>`).join('')}</div><p class="hint"><span class="dash"></span> Your target, ${L.fmtDur(s.target)}</p>`;
+    const table = `<details><summary>See as a table</summary><table><thead><tr><th>Woke on</th><th>Asleep</th><th>Awake</th><th>Total</th></tr></thead><tbody>${s.nights.map((n) => `<tr><td>${esc(L.relDay(n.date, t))}</td>${n.min === null ? '<td colspan="3">Not logged</td>' : `<td>${L.fmtTime(n.bed)}</td><td>${L.fmtTime(n.wake)}</td><td>${L.fmtDur(n.min)}</td>`}</tr>`).join('')}</tbody></table></details>`;
+    return `<header class="head"><h1>Wellbeing</h1></header><div class="well">
+      <section class="block"><div class="sub"><h2>Sleep</h2><button type="button" class="btn small" data-act="log-sleep">${state.sleep[t] ? 'Change last night' : 'Log last night'}</button></div>
+        <p>${advice}</p>${chart}${table}
+        <p class="hint">Plan for tonight: screens away at ${L.fmtTime(bed - 45)}, in bed at ${L.fmtTime(bed)}, up at ${L.fmtTime(wake)}.</p></section>
+      ${cycleHtml(t)}</div>`;
+  },
+
+  settings() {
+    const s = state.settings;
+    return `<header class="head"><h1>Settings</h1></header><div class="well">
+      <section class="block"><h2>You and your day</h2><form data-form="settings" class="fields">
+        <label>Name <input name="name" maxlength="40" value="${esc(s.name)}"></label>
+        <div class="pair"><label>Wake up <input type="time" name="wake" value="${s.wake}" required></label><label>Bedtime <input type="time" name="bed" value="${s.bed}" required></label></div>
+        <label>Focused hours you can manage in a day <input type="number" name="focusHours" min="1" max="16" value="${s.focusHours}" required></label>
+        <label>Appearance <select name="theme">${[['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, v]) => `<option value="${k}"${s.theme === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+        <label class="check"><input type="checkbox" name="cycleOn"${s.cycleOn ? ' checked' : ''}> Track my menstrual cycle</label>
+        <div class="pair"><label>Usual cycle, days <input type="number" name="cycleLen" min="15" max="60" value="${s.cycleLen}" required></label><label>Period lasts, days <input type="number" name="periodLen" min="1" max="12" value="${s.periodLen}" required></label></div>
+        <button class="btn primary">Save settings</button></form></section>
+      <section class="block"><h2>Reminders</h2>
+        <p>Your phone’s own calendar is the reliable way to get alerts when Daymap is closed. Download the file, then add it to your calendar.</p>
+        <button type="button" class="btn primary" data-act="ics">Download calendar file</button>
+        <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Daymap and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Daymap calendar and import a fresh file.</li></ul>
+        <button type="button" class="btn" data-act="notify">${s.notify ? 'Turn off alerts in this browser' : 'Also alert me while Daymap is open'}</button></section>
+      <section class="block"><h2>Your data</h2><p>Everything is stored only in this browser. Nobody else can see it, and clearing browser data erases it, so save a backup every week or so.</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
+        <div class="btns"><button type="button" class="btn primary" data-act="backup">Save a backup</button><button type="button" class="btn" data-act="restore">Restore a backup</button><button type="button" class="btn danger" data-act="wipe">Erase everything</button></div>
+        <input type="file" id="restore-file" accept=".json,application/json" hidden></section></div>`;
+  },
+
+  welcome() {
+    return `<form class="welcome" data-form="welcome"><p class="brand">${icon('today')} Daymap</p><h1>Let’s map your day</h1>
+      <p>Tell me when your day starts and ends. I will place your routines, and you can change any of them later.</p>
+      <div class="fields"><label>What should I call you? <input name="name" maxlength="40" autocomplete="given-name"></label>
+      <div class="pair"><label>I wake up at <input type="time" name="wake" value="06:30" required></label><label>I go to bed at <input type="time" name="bed" value="22:30" required></label></div></div>
+      <fieldset><legend>Put these on my map</legend>${L.PRESETS.map((p) => `<label class="check"><input type="checkbox" name="preset" value="${p.id}"${p.on ? ' checked' : ''}> ${p.label}</label>`).join('')}</fieldset>
+      <label class="check"><input type="checkbox" name="cycleOn"> Track my menstrual cycle too</label>
+      <p class="hint">Everything you enter stays in this browser. There is no account and nothing is uploaded.</p>
+      <button class="btn primary big">Make my map</button></form>`;
+  },
+};
+
+const PHASE = {
+  period: ['Period', 'Rest more if you need to. Shorter study blocks, warm food and an easy walk are enough.'],
+  follicular: ['After your period', 'Many people feel their energy rise in these days. If you do too, use it for hard problems and new skills.'],
+  ovulation: ['Mid-cycle, around ovulation', 'Energy is often good about now. A fine time for interviews and longer sessions if you feel up to it.'],
+  luteal: ['Before your next period', 'Energy can dip in the last days. Protect your sleep, and finish open work before starting something big.'],
+  late: ['Later than estimated', 'Stress, travel, illness and poor sleep can all shift a cycle. If it stays away or worries you, talk to a doctor.'],
+};
+function cycleHtml(t) {
+  if (!state.settings.cycleOn) return '<section class="block"><h2>Cycle</h2><p>Log when your period starts and Daymap estimates the next one and lightens those days.</p><button type="button" class="btn small" data-act="cycle-on">Turn on cycle tracking</button></section>';
+  const c = L.cycleInfo(state, t);
+  const past = [...state.periods].sort().reverse().slice(0, 6);
+  return `<section class="block"><div class="sub"><h2>Cycle</h2></div>
+    ${c ? `<p class="big-line"><strong>Day ${c.day}</strong> ${PHASE[c.phase][0]}</p><p>${c.late ? `${plural(c.late, 'day')} later than estimated. ` : c.inDays === 0 ? 'Your next period is estimated to start today. ' : `Next period around ${L.fmtDate(c.next)}, in about ${plural(c.inDays, 'day')}. `}${PHASE[c.phase][1]}</p>
+      <div class="cyc" aria-hidden="true">${Array.from({ length: c.len }, (_, i) => `<i class="${i < state.settings.periodLen ? 'p' : ''}${i + 1 === c.day ? ' me' : ''}"></i>`).join('')}</div>
+      ${c.unusual ? '<p class="msg alert">Your recent cycles were shorter than 21 days or longer than 35. That can be normal for you, and it is worth mentioning to a doctor.</p>' : ''}
+      <p class="hint">${c.fromHistory ? `Estimated from your last ${plural(c.fromHistory, 'cycle')}` : `Estimated from a ${c.len}-day cycle`}. Estimates can be off by several days. Do not use them for birth control or medical decisions.</p>` : '<p>Add the day your last period started to see estimates.</p>'}
+    <form data-form="period" class="inline"><label>Period started on <input type="date" name="d" max="${t}" value="${t}" required></label><button class="btn">Save date</button></form>
+    ${past.length ? `<ul class="chips">${past.map((d) => `<li>${L.fmtDate(d, true)}<button type="button" class="btn icon plain" data-act="period-del" data-date="${d}" aria-label="Remove ${L.fmtDate(d, true)}">${icon('x')}</button></li>`).join('')}</ul>` : ''}</section>`;
+}
+
+/* ---------- render ---------- */
+const NAV = [['today', 'Today'], ['map', 'Map'], ['calendar', 'Calendar'], ['goals', 'Goals'], ['groceries', 'Groceries'], ['wellbeing', 'Wellbeing'], ['settings', 'Settings']];
+const wideMq = matchMedia('(min-width: 1021px)');
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+function render() {
+  const s = state.settings;
+  document.documentElement.dataset.theme = s.theme === 'auto' ? (darkMq.matches ? 'dark' : 'light') : s.theme;
+  const view = s.ready ? ui.view : 'welcome';
+  // Redrawing replaces the elements, so remember what had focus and hand it back.
+  const f = document.activeElement;
+  const sel = f && $('#main').contains(f) ? (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? ['act', 'id', 'key', 'date', 'n'].filter((k) => f.dataset[k]).map((k) => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : null) : null;
+  document.body.classList.toggle('no-nav', !s.ready);
+  $('#nav').innerHTML = s.ready ? `<p class="brand">${icon('today')} Daymap</p>${NAV.map(([k, v]) => `<a href="#${k}"${k === view ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
+  $('#main').innerHTML = `${s.ready ? `<a class="gear" href="#settings" aria-label="Settings"${view === 'settings' ? ' aria-current="page"' : ''}>${icon('settings')}</a>` : ''}${views[view]()}`;
+  document.title = view === 'today' || view === 'welcome' ? 'Daymap' : `${NAV.find(([k]) => k === view)[1]} | Daymap`;
+  if (sel) $('#main').querySelector(sel)?.focus({ preventScroll: true });
+}
+function route() {
+  const h = location.hash.slice(1);
+  if (h === 'main') return;
+  ui.view = NAV.some(([k]) => k === h) ? h : 'today';
+  render(); scrollTo(0, 0);
+}
+
+/* ---------- dialogs ---------- */
+const dlg = $('#dlg');
+function openDialog(title, body) {
+  document.body.append($('#toast')); // it may be inside the dialog we are about to refill
+  dlg.innerHTML = `<div class="dlg-head"><h2 id="dlg-title">${esc(title)}</h2><button type="button" class="btn icon plain" data-act="close" aria-label="Close">${icon('x')}</button></div>${body}`;
+  if (!dlg.open) dlg.showModal();
+}
+dlg.addEventListener('close', () => { document.body.append($('#toast')); render(); });
+dlg.addEventListener('pointerdown', (e) => { if (e.target === dlg) dlg.close(); });
+
+const timeRow = (v = '', orig = '') => `<div class="time-row"><input type="time" name="time" value="${v}" data-orig="${orig}" aria-label="Time"><button type="button" class="btn icon plain" data-act="time-del" aria-label="Remove this time">${icon('x')}</button></div>`;
+function taskDialog(t, date) {
+  const isNew = !findTask(t.id);
+  // A one-time task that was pushed later shows the time it now has.
+  const shown = t.times.map((x, i) => (t.repeat === 'none' && t.moved[`${t.date}#${i}`]) || x);
+  const goals = state.goals.filter((g) => g.week >= L.mondayOf(today()) || g.id === t.goalId);
+  openDialog(isNew ? 'New task' : 'Edit task', `<form data-form="task" data-id="${t.id}" class="fields">
+    <label>What needs doing <input name="title" maxlength="120" value="${esc(t.title)}" required></label>
+    <div class="pair"><label>Kind <select name="cat">${catOptions(t.cat)}</select></label><label>Minutes it takes <input type="number" name="dur" min="1" max="720" value="${t.dur}" required></label></div>
+    <div class="pair"><label>Repeats <select name="repeat">${[['none', 'Just once'], ['daily', 'Every day'], ['weekly', 'On chosen days']].map(([k, v]) => `<option value="${k}"${t.repeat === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label><span class="date-label">Date</span> <input type="date" name="date" value="${t.date}" required></label></div>
+    <div class="only-weekly">${dayToggles('days', t.days.length ? t.days : [L.dow(t.date)])}</div>
+    <label class="only-repeat">Last day, if any <input type="date" name="until" value="${t.until || ''}"></label>
+    <div class="times"><span>At what time</span><div class="time-list">${shown.map((x, i) => timeRow(x, i)).join('')}</div><button type="button" class="link" data-act="time-add">Add a time</button></div>
+    ${goals.length ? `<label>Counts toward <select name="goalId"><option value="">No goal</option>${goals.map((g) => `<option value="${g.id}"${g.id === t.goalId ? ' selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>` : ''}
+    <label class="check"><input type="checkbox" name="star"${t.star ? ' checked' : ''}> This is the most important one</label>
+    <label>Notes <textarea name="note" rows="2" maxlength="1000">${esc(t.note)}</textarea></label>
+    <div class="btns"><button class="btn primary">Save</button>
+    ${!isNew && t.repeat !== 'none' && date && L.occursOn(t, date) ? `<button type="button" class="btn" data-act="skip" data-id="${t.id}" data-date="${date}">Skip ${esc(L.relDay(date, today()).toLowerCase())}</button>` : ''}
+    ${isNew ? '' : `<button type="button" class="btn danger" data-act="del-task" data-id="${t.id}">${t.repeat === 'none' ? 'Delete' : 'Delete routine'}</button>`}</div></form>`);
+  draft = isNew ? t : null;
+  syncTaskForm();
+}
+let draft = null;
+function syncTaskForm() {
+  const f = $('form[data-form=task]', dlg);
+  if (!f) return;
+  const r = f.elements.repeat.value;
+  $('.only-weekly', f).hidden = r !== 'weekly';
+  $('.only-repeat', f).hidden = r === 'none';
+  $('.date-label', f).textContent = r === 'none' ? 'Date' : 'Starts';
+}
+
+function overdueDialog() {
+  const list = L.overdue(state, today());
+  if (!list.length) { if (dlg.open) dlg.close(); return; }
+  openDialog('Left over', `<p>One decision each, then they stop following you around.</p><ul class="leftover">${list.map((t) => `<li class="cat-${t.cat}"><div><strong>${esc(t.title)}</strong><span>${esc(L.relDay(t.date, today()))}</span></div><div class="btns">
+    ${[['today', 'Today'], ['tomorrow', 'Tomorrow'], ['done', 'Already done'], ['drop', 'Let it go']].map(([k, v]) => `<button type="button" class="btn small" data-act="sort" data-id="${t.id}" data-to="${k}">${v}</button>`).join('')}</div></li>`).join('')}</ul>`);
+}
+
+/* ---------- actions ---------- */
+const occOf = (id, key) => L.occurrences(state, key.slice(0, 10)).find((o) => o.id === id && o.key === key);
+function retime(t, key, time) {
+  if (t.repeat === 'none' && t.times.length <= 1) { t.times = [time]; t.moved = {}; } else t.moved[key] = time;
+}
+function redate(t, date) { t.date = date; t.done = {}; t.moved = {}; }
+function toTomorrow(o) {
+  const d = L.addDays(o.date, 1);
+  const time = o.start === null ? undefined : L.findSlot(state, d, o.task.dur, o.start) || L.findSlot(state, d, o.task.dur, 0) || undefined;
+  L.moveOccurrence(state, o.id, o.date, o.i, d, time);
+}
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const newGoalDialog = () => {
+  const w = ui.goalWeek, t = today();
+  const from = w > t ? w : t;
+  openDialog('New weekly goal', `<form data-form="goal" class="fields"><label>What do you want to finish this week? <input name="title" maxlength="120" placeholder="Finish arrays and strings" required></label>
+    <label>Kind <select name="cat">${catOptions('study')}</select></label>
+    <div><span class="lab">Work on it on these days</span>${dayToggles('days', [1, 3, 5].filter((d) => L.addDays(w, (d + 6) % 7) >= from))}</div>
+    <div class="pair"><label>Start at <input type="time" name="time" value="18:00"></label><label>Minutes each time <input type="number" name="dur" min="5" max="720" value="60" required></label></div>
+    <div class="btns"><button class="btn primary">Add goal</button></div></form>`);
+};
+
+const acts = {
+  close: () => dlg.close(),
+  'map-span'(d) { ui.mapSpan = d.n; render(); },
+  'map-fold'(d) { if (!ui.mapFold.delete(d.id)) ui.mapFold.add(d.id); render(); },
+  'map-add'(d) { taskDialog(L.newTask({ cat: d.id, date: today() }), today()); },
+  earlier() { ui.showEarlier = !ui.showEarlier; render(); },
+  toggle(d) {
+    const t = findTask(d.id); if (!t) return;
+    commit(() => { if (t.done[d.key]) delete t.done[d.key]; else t.done[d.key] = true; });
+  },
+  edit(d) { const t = findTask(d.id); if (t) taskDialog(t, d.date); },
+  later(d) {
+    const o = occOf(d.id, d.key); if (!o) return;
+    const now = L.clock(state.settings).min;
+    const slot = L.findSlot(state, o.date, o.task.dur, Math.max(now + 30, o.start + 15), o.id);
+    if (slot) commit(() => retime(o.task, o.key, slot), `Moved to ${L.fmtTime(slot)}.`);
+    else if (o.task.repeat !== 'none' && (o.n > 1 || L.occursOn(o.task, L.addDays(o.date, 1)))) {
+      if (o.n > 1) toast('No free time is left today. It comes round again tomorrow.');
+      else commit(() => { o.task.skip[o.date] = true; }, 'No free time is left today, so I skipped it. It is back tomorrow.');
+    } else commit(() => toTomorrow(o), 'No free time is left today. Moved to tomorrow.');
+  },
+  'start-now'(d) { const t = findTask(d.id); if (t) commit(() => retime(t, d.key, L.toTime(L.clock(state.settings).min)), 'Started. One thing at a time.'); },
+  retime(d) { const t = findTask(d.id); if (t) commit(() => retime(t, d.key, d.time), `Moved to ${L.fmtTime(d.time)}.`); },
+  'move-many'(d) {
+    const date = today();
+    commit(() => d.ids.split(',').forEach((x) => { const [id, i] = x.split('|'); const o = occOf(id, `${date}#${i}`); if (o) toTomorrow(o); }), 'Moved to tomorrow. Today is lighter now.');
+  },
+  'add-at'(d) { taskDialog(L.newTask({ date: d.date, times: [d.time] }), d.date); },
+  'time-add'(d, el) { const list = $('.time-list', el.closest('form')); list.insertAdjacentHTML('beforeend', timeRow()); $('.time-row:last-child input', list).focus(); },
+  'time-del'(d, el) { const f = el.closest('form'); el.closest('.time-row').remove(); $('[data-act=time-add]', f).focus(); },
+  skip(d) { commit(() => { findTask(d.id).skip[d.date] = true; }, 'Skipped for that day.'); dlg.close(); },
+  'del-task'(d) { commit(() => { state.tasks = state.tasks.filter((t) => t.id !== d.id); }, 'Deleted.'); dlg.close(); },
+  'open-overdue': overdueDialog,
+  sort(d) {
+    const t = findTask(d.id); if (!t) return;
+    commit(() => {
+      if (d.to === 'drop') state.tasks = state.tasks.filter((x) => x !== t);
+      else if (d.to === 'done') for (let i = 0; i < Math.max(1, t.times.length); i++) t.done[`${t.date}#${i}`] = true;
+      else {
+        const date = L.addDays(today(), d.to === 'today' ? 0 : 1);
+        if (t.times.length === 1) {
+          const c = L.clock(state.settings), want = L.dayMin(t.times[0], state.settings);
+          const slot = L.findSlot(state, date, t.dur, d.to === 'today' ? Math.max(want, c.min + 5) : want, t.id) || (d.to === 'today' && L.findSlot(state, date, t.dur, c.min + 5, t.id));
+          redate(t, date); t.times = slot ? [slot] : [];
+        } else redate(t, date);
+      }
+    });
+    overdueDialog();
+  },
+  'cal-day'(d) { ui.calDay = d.date; ui.calMonth = d.date.slice(0, 7); render(); },
+  'cal-move'(d) { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = L.iso(new Date(y, m - 1 + +d.n, 1, 12)).slice(0, 7); render(); },
+  'cal-today'() { ui.calDay = today(); ui.calMonth = ui.calDay.slice(0, 7); render(); },
+  'week-move'(d) { ui.goalWeek = L.addDays(ui.goalWeek, +d.n); render(); },
+  'new-goal': newGoalDialog,
+  'goal-session'(d) {
+    const g = state.goals.find((x) => x.id === d.id);
+    if (g) commit(() => state.tasks.push(L.newTask({ title: g.title, cat: g.cat, goalId: g.id, date: d.date, times: [d.time], dur: +d.dur })), `Added for ${L.relDay(d.date, today())}, ${L.fmtTime(d.time)}.`);
+  },
+  'add-session'(d) {
+    const g = state.goals.find((x) => x.id === d.id), t = today();
+    const date = t > g.week && t <= L.addDays(g.week, 6) ? t : g.week;
+    taskDialog(L.newTask({ title: g.title, cat: g.cat, goalId: g.id, date, dur: 60 }), date);
+  },
+  'goal-next'(d) {
+    const g = state.goals.find((x) => x.id === d.id), week = L.addDays(g.week, 7);
+    if (state.goals.some((x) => x.week === week && x.title === g.title)) { toast('That goal is already in the next week.'); return; }
+    commit(() => {
+      const n = { ...g, id: L.uid(), week };
+      for (const t of state.tasks.filter((x) => x.goalId === g.id && x.repeat === 'none')) state.tasks.push(L.newTask({ title: t.title, cat: t.cat, dur: t.dur, times: [...t.times], note: t.note, goalId: n.id, date: L.addDays(t.date, 7) }));
+      state.goals.push(n);
+    }, 'Copied to next week with the same sessions.');
+  },
+  'goal-del'(d) {
+    commit(() => {
+      state.goals = state.goals.filter((g) => g.id !== d.id);
+      state.tasks = state.tasks.filter((t) => t.goalId !== d.id || t.repeat !== 'none' || Object.keys(t.done).length);
+      state.tasks.forEach((t) => { if (t.goalId === d.id) t.goalId = null; });
+    }, 'Goal and its unfinished sessions deleted.');
+  },
+  'gro-toggle'(d) { commit(() => { const g = state.groceries.find((x) => x.id === d.id); g.done = !g.done; }); },
+  'gro-del'(d) { commit(() => { state.groceries = state.groceries.filter((g) => g.id !== d.id); }, 'Removed.'); },
+  'gro-clear'() { commit(() => { state.groceries = state.groceries.filter((g) => !g.done); }, 'Cleared.'); },
+  'plan-trip'() { const d = L.addDays(today(), 1); taskDialog(L.newTask({ title: 'Buy groceries', cat: 'grocery', date: d, dur: 60, times: [L.findSlot(state, d, 60, 1020) || '18:00'] }), d); },
+  'add-supplies'() { commit(() => state.groceries.push({ id: L.uid(), name: 'Pads or period supplies', done: false }), 'Added to groceries.'); },
+  'log-sleep'() {
+    const t = today(), n = state.sleep[t] || { bed: state.settings.bed, wake: state.settings.wake, q: 2 };
+    openDialog('Last night', `<form data-form="sleep" class="fields"><div class="pair"><label>Fell asleep <input type="time" name="bed" value="${n.bed}" required></label><label>Woke up <input type="time" name="wake" value="${n.wake}" required></label></div>
+      <fieldset class="seg"><legend>How do you feel?</legend>${[['1', 'Tired'], ['2', 'Okay'], ['3', 'Rested']].map(([k, v]) => `<label><input type="radio" name="q" value="${k}"${+k === n.q ? ' checked' : ''}><span>${v}</span></label>`).join('')}</fieldset>
+      <div class="btns"><button class="btn primary">Save</button></div></form>`);
+  },
+  'cycle-on'() { commit(() => { state.settings.cycleOn = true; }); },
+  'period-del'(d) { commit(() => { state.periods = state.periods.filter((x) => x !== d.date); }, 'Date removed.'); },
+  'open-review'() {
+    const t = today(), st = L.dayStatus(state), r = state.reviews[t] || { mood: 3, win: '' };
+    const open = st.occs.filter((o) => !o.done && o.task.repeat === 'none').length;
+    openDialog('Close the day', `<form data-form="review" class="fields"><p>You finished ${st.done} of ${st.occs.length}. ${st.done ? 'That counts.' : 'Some days are like this. Tomorrow is a clean map.'}</p>
+      <fieldset class="seg"><legend>How was today?</legend>${[['1', 'Rough'], ['2', 'Okay'], ['3', 'Good'], ['4', 'Great']].map(([k, v]) => `<label><input type="radio" name="mood" value="${k}"${+k === r.mood ? ' checked' : ''}><span>${v}</span></label>`).join('')}</fieldset>
+      <label>One thing that went well <input name="win" maxlength="300" value="${esc(r.win)}"></label>
+      ${open ? `<label class="check"><input type="checkbox" name="carry" checked> Move ${plural(open, 'unfinished task')} to tomorrow</label>` : ''}
+      <div class="btns"><button class="btn primary">Finish the day</button></div></form>`);
+  },
+  ics() {
+    const { text, count } = L.buildIcs(state);
+    if (!count) { toast('Nothing with a set time to export yet.'); return; }
+    download('daymap.ics', text, 'text/calendar'); toast(`${plural(count, 'reminder')} in the file. Now add it to your calendar.`);
+  },
+  async notify() {
+    if (state.settings.notify) { commit(() => { state.settings.notify = false; }, 'Alerts are off.', false); return; }
+    if (!('Notification' in window)) { toast('This browser cannot show alerts. Use the calendar file.'); return; }
+    if (await Notification.requestPermission() !== 'granted') { toast('Alerts are blocked in your browser settings. The calendar file still works.'); return; }
+    commit(() => { state.settings.notify = true; }, 'You will get alerts while Daymap is open.', false);
+  },
+  backup() {
+    const t = today();
+    commit(() => { state.settings.lastBackup = t; });
+    download(`daymap-backup-${t}.json`, JSON.stringify(state, null, 1), 'application/json');
+    toast('Backup saved to your downloads.');
+  },
+  restore: () => $('#restore-file').click(),
+  wipe() { openDialog('Erase everything?', '<p>This removes every task, goal and wellbeing note from this browser. Without a backup it cannot be brought back.</p><div class="btns"><button type="button" class="btn danger" data-act="wipe-yes">Erase everything</button><button type="button" class="btn" data-act="close">Keep my data</button></div>'); },
+  'wipe-yes'() {
+    try { localStorage.removeItem(KEY); localStorage.removeItem(`${KEY}.damaged`); } catch { /* storage is off */ }
+    state = L.emptyState(); dlg.close(); location.hash = 'today'; render();
+  },
+};
+
+/* ---------- forms ---------- */
+const forms = {
+  quick(f, fd) {
+    const text = fd.get('q').trim(); if (!text) return;
+    const p = quickParse(f, text);
+    const { dateGiven, ...rest } = p;
+    commit(() => state.tasks.push(L.newTask(rest)), `Added: ${L.describeWhen(p, today())}.`);
+    const i = $('#qa'); if (i) { i.value = ''; i.focus({ preventScroll: true }); }
+  },
+  grocery(f, fd) {
+    const have = new Set(state.groceries.filter((g) => !g.done).map((g) => g.name.toLowerCase()));
+    const names = fd.get('q').split(/[,\n]/).map((x) => x.trim().slice(0, 80)).filter((x) => x && !have.has(x.toLowerCase()) && have.add(x.toLowerCase()));
+    f.reset();
+    if (!names.length) return;
+    commit(() => names.forEach((n) => state.groceries.push({ id: L.uid(), name: n[0].toUpperCase() + n.slice(1), done: false })));
+    $('#gq').value = ''; $('#gq').focus();
+  },
+  task(f, fd) {
+    const t = findTask(f.dataset.id) || draft; if (!t) return;
+    const title = fd.get('title').trim(); if (!title) return;
+    let repeat = fd.get('repeat');
+    const days = fd.getAll('days').map(Number), date = fd.get('date');
+    if (repeat === 'weekly' && !days.length) { toast('Choose at least one day.'); return; }
+    const until = repeat !== 'none' && fd.get('until') ? fd.get('until') : null;
+    if (until && until < date) { toast('The last day is before the start.'); return; }
+    const rows = $$('input[name=time]', f).filter((x) => x.value);
+    commit(() => {
+      // Times can be removed or added; carry each tick over to its time's new position.
+      const map = {};
+      rows.forEach((x, i) => { if (x.dataset.orig !== '') map[x.dataset.orig] = i; });
+      if (!t.times.length) map[0] = 0;
+      const remap = (o) => Object.fromEntries(Object.entries(o).flatMap(([k, v]) => { const [d, i] = k.split('#'); return i in map ? [[`${d}#${map[i]}`, v]] : []; }));
+      const dateMoved = repeat === 'none' && t.date !== date;
+      Object.assign(t, {
+        title, cat: fd.get('cat'), dur: Math.min(720, Math.max(1, Math.round(+fd.get('dur')) || 30)), repeat, days: repeat === 'weekly' ? days : [], until,
+        done: dateMoved ? {} : remap(t.done), moved: repeat === 'none' ? {} : remap(t.moved),
+        date, times: rows.map((x) => x.value), star: fd.has('star'), note: fd.get('note').trim(), goalId: fd.get('goalId') || null,
+      });
+      if (t.repeat === 'none') t.skip = {};
+      if (!state.tasks.includes(t)) state.tasks.push(t);
+    }, 'Saved.');
+    dlg.close();
+  },
+  goal(f, fd) {
+    const title = fd.get('title').trim(); if (!title) return;
+    const w = ui.goalWeek, days = fd.getAll('days').map((d) => L.addDays(w, (+d + 6) % 7)).sort();
+    if (!days.length) { toast('Choose at least one day to work on it.'); return; }
+    if (w >= L.mondayOf(today()) && days.some((d) => d < today())) { toast('Some of those days are already over. Choose days from today on.'); return; }
+    const g = { id: L.uid(), title, cat: fd.get('cat'), week: w, target: days.length };
+    commit(() => {
+      state.goals.push(g);
+      days.forEach((date) => state.tasks.push(L.newTask({ title, cat: g.cat, goalId: g.id, date, dur: +fd.get('dur'), times: fd.get('time') ? [fd.get('time')] : [] })));
+    }, `Goal added with ${plural(days.length, 'session')} on your calendar.`);
+    dlg.close();
+  },
+  sleep(f, fd) {
+    if (fd.get('bed') === fd.get('wake')) { toast('Those two times are the same.'); return; }
+    commit(() => { state.sleep[today()] = { bed: fd.get('bed'), wake: fd.get('wake'), q: +fd.get('q') }; });
+    toast(`${L.fmtDur(L.sleepMinutes(state.sleep[today()]))} logged.`); dlg.close();
+  },
+  review(f, fd) {
+    commit(() => {
+      state.reviews[today()] = { mood: +fd.get('mood'), win: fd.get('win').trim() };
+      if (fd.has('carry')) L.dayStatus(state).occs.filter((o) => !o.done && o.task.repeat === 'none').sort((a, b) => b.i - a.i).forEach(toTomorrow);
+    }, 'Day closed. Sleep well.');
+    dlg.close();
+  },
+  period(f, fd) {
+    const d = fd.get('d');
+    if (d > today()) { toast('Choose today or an earlier day.'); return; }
+    commit(() => { state.periods = [...new Set([...state.periods, d])].sort(); }, 'Date saved.');
+  },
+  settings(f, fd) {
+    if (fd.get('wake') === fd.get('bed')) { toast('Wake up and bedtime cannot be the same.'); return; }
+    commit(() => Object.assign(state.settings, {
+      name: fd.get('name').trim(), wake: fd.get('wake'), bed: fd.get('bed'), focusHours: +fd.get('focusHours'), theme: fd.get('theme'),
+      cycleOn: fd.has('cycleOn'), cycleLen: +fd.get('cycleLen'), periodLen: +fd.get('periodLen'),
+    }), 'Settings saved.');
+  },
+  welcome(f, fd) {
+    if (fd.get('wake') === fd.get('bed')) { toast('Wake up and bedtime cannot be the same.'); return; }
+    commit(() => {
+      Object.assign(state.settings, { name: fd.get('name').trim(), wake: fd.get('wake'), bed: fd.get('bed'), cycleOn: fd.has('cycleOn'), ready: true });
+      state.tasks = L.buildRoutines(fd.getAll('preset'), state.settings, today());
+      // Joining mid-day should not start with a list of failures.
+      const c = L.clock(state.settings);
+      L.occurrences(state, c.date).forEach((o) => { if (o.n === 1 && o.end <= c.min) o.task.skip[c.date] = true; });
+    });
+    scrollTo(0, 0);
+    // Ask the browser not to clear this data when it runs low on space.
+    navigator.storage?.persist?.().catch(() => {});
+  },
+};
+function quickParse(f, text) {
+  const p = L.parseQuick(text, state.settings);
+  if (!p.dateGiven && f.dataset.date) p.date = f.dataset.date;
+  if (p.repeat === 'none') p.days = [];
+  return p;
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (el && acts[el.dataset.act]) acts[el.dataset.act](el.dataset, el);
+});
+document.addEventListener('submit', (e) => {
+  const f = e.target.closest('[data-form]');
+  if (!f) return;
+  e.preventDefault();
+  forms[f.dataset.form](f, new FormData(f));
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'qa') return;
+  const v = e.target.value.trim();
+  if (!v) { $('#qa-preview').textContent = ''; return; }
+  const p = quickParse(e.target.form, v);
+  $('#qa-preview').textContent = `${p.title}: ${L.describeWhen(p, today())}, ${L.fmtDur(p.dur)}, ${L.CATS[p.cat]}`;
+});
+document.addEventListener('change', async (e) => {
+  if (e.target.name === 'repeat') syncTaskForm();
+  if (e.target.id === 'restore-file' && e.target.files[0]) {
+    try {
+      const next = L.normalize(JSON.parse(await e.target.files[0].text()));
+      next.settings.ready = true;
+      commit(() => { state = next; }, 'Backup restored.');
+    } catch (err) { toast(err instanceof SyntaxError ? 'That file could not be read.' : err.message); }
+  }
+});
+addEventListener('hashchange', route);
+addEventListener('storage', (e) => { if (e.key === KEY) { state = load(); render(); } });
+darkMq.addEventListener('change', render);
+wideMq.addEventListener('change', render);
+
+/* ---------- the clock ---------- */
+let last = L.clock(state.settings);
+async function alertsBetween(a, b) {
+  if (!state.settings.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const due = L.occurrences(state, b.date).filter((o) => o.start !== null && !o.done && o.start > (a.date === b.date ? a.min : -1) && o.start <= b.min && o.start > b.min - 10);
+  for (const o of due) {
+    const opt = { body: o.quick ? L.fmtTime(o.start) : `${L.fmtTime(o.start)} to ${L.fmtTime(o.end)}`, icon: 'icons/icon-192.png', tag: `${o.id}${o.key}` };
+    const reg = await navigator.serviceWorker?.getRegistration();
+    try { if (reg) await reg.showNotification(o.task.title, opt); else new Notification(o.task.title, opt); } catch (err) { console.error(err); }
+  }
+}
+function tick() {
+  const now = L.clock(state.settings);
+  if (now.min === last.min && now.date === last.date) return;
+  alertsBetween(last, now);
+  last = now;
+  // Never redraw under someone who is typing or choosing.
+  const typing = document.activeElement?.matches?.('#main input, #main select, #main textarea') && (ui.view !== 'today' || document.activeElement.value);
+  if (state.settings.ready && !dlg.open && !typing && ui.view !== 'settings') render();
+}
+setInterval(tick, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+
+route();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
