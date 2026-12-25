@@ -8,7 +8,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 5e7, timeout: 40e3 });
 const note = (kind, msg) => console.log(`::${kind} title=Phone test::${String(msg).replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
 mkdirSync('shots', { recursive: true });
-setTimeout(() => { note('error', 'Took longer than 11 minutes'); process.exit(1); }, 11 * 60e3).unref();
+setTimeout(() => { note('error', 'Took longer than 12 minutes'); process.exit(1); }, 12 * 60e3).unref();
 const shot = (n) => writeFileSync(`shots/${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7, timeout: 40e3 }));
 const assert = (ok, msg) => { if (!ok) throw new Error(msg); console.log('ok:', msg); };
 
@@ -37,6 +37,10 @@ const start = () => adb('shell', 'am', 'start', '-W', '-n', `${APP}/.MainActivit
 const shade = () => adb('shell', 'dumpsys', 'notification', '--noredact');
 
 try {
+  // A freshly started virtual phone is busy, and its own apps freeze. Keep their pop-ups out of the way.
+  adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1');
+  await wait(30e3);
+  adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS');
   adb('shell', 'pm', 'grant', APP, 'android.permission.POST_NOTIFICATIONS');
   start();
   let js = await attach();
