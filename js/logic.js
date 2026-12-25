@@ -316,6 +316,20 @@ export function setTimes(t, times, today) {
   }
   t.times = times; t.done = done; t.moved = {};
 }
+/** The next reminders to hand to the phone, soonest first. Phones cap how many alarms an app may hold. */
+export function upcoming(state, now = new Date(), days = 14, max = 300) {
+  const start = clock(state.settings, now), out = [];
+  for (let k = 0; k < days; k++) {
+    const date = addDays(start.date, k);
+    for (const o of occurrences(state, date)) {
+      if (o.start === null || o.done || !o.task.remind) continue;
+      const at = fromIso(date); at.setHours(0, o.start, 0, 0);
+      if (at <= now) continue;
+      out.push({ id: o.id, key: o.key, at, title: o.task.title, body: o.quick ? `It is ${fmtTime(o.start)}.` : `${fmtTime(o.start)} to ${fmtTime(o.end)}` });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at).slice(0, max);
+}
 /** Occurrences that have just come due between two clock readings. Nothing older than 10 minutes. */
 export function dueBetween(state, a, b) {
   return occurrences(state, b.date).filter((o) => o.start !== null && !o.done && o.task.remind

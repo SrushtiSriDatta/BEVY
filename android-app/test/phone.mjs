@@ -1,0 +1,82 @@
+// Drives the debug build on a running emulator: sets BEVY up, plans a task two minutes
+// away, closes the app, and checks that the phone still shows the reminder.
+import { execFileSync } from 'node:child_process';
+import { writeFileSync, mkdirSync } from 'node:fs';
+
+const APP = 'io.github.srushtisridatta.bevy';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 5e7 });
+const note = (kind, msg) => console.log(`::${kind} title=Phone test::${String(msg).replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
+mkdirSync('shots', { recursive: true });
+const shot = (n) => writeFileSync(`shots/${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7 }));
+const assert = (ok, msg) => { if (!ok) throw new Error(msg); console.log('ok:', msg); };
+
+async function attach() {
+  for (let i = 0; i < 40; i++) {
+    await wait(1000);
+    try {
+      const pid = adb('shell', 'pidof', APP).trim();
+      adb('forward', 'tcp:9222', `localabstract:webview_devtools_remote_${pid}`);
+      const page = (await (await fetch('http://127.0.0.1:9222/json')).json()).find((x) => x.url.startsWith('https://localhost'));
+      if (!page) continue;
+      const ws = new WebSocket(page.webSocketDebuggerUrl);
+      await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+      let id = 0; const pend = {};
+      ws.onmessage = (e) => { const m = JSON.parse(e.data); pend[m.id]?.(m); };
+      return async (expression) => {
+        const r = await new Promise((ok) => { pend[++id] = ok; ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: `(async()=>{${expression}})()`, awaitPromise: true, returnByValue: true } })); });
+        if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'script failed');
+        return r.result.result.value;
+      };
+    } catch { /* still starting */ }
+  }
+  throw new Error('Could not reach the app');
+}
+const start = () => adb('shell', 'am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+const shade = () => adb('shell', 'dumpsys', 'notification', '--noredact');
+
+try {
+  adb('shell', 'pm', 'grant', APP, 'android.permission.POST_NOTIFICATIONS');
+  start();
+  let js = await attach();
+  await wait(3000); shot('1-welcome');
+  assert(await js("return Capacitor.isNativePlatform() && !!document.querySelector('form.welcome')"), 'opens as a native app on the welcome screen');
+  await js("const f=document.querySelector('form.welcome');f.elements.name.value='Asha';f.requestSubmit()");
+  await wait(500);
+  await js("document.querySelector('.ask [data-act=notify]').click()");
+  await wait(4000); shot('2-today');
+  assert(shade().includes('Reminders are on'), 'turning reminders on shows a notification');
+
+  // A task two minutes ahead, typed the way a person would type it
+  const label = await js(`const d=new Date(Date.now()+13e4),t=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+    const q=document.querySelector('#qa');q.value='Call grandma today '+t;q.form.requestSubmit();await new Promise(r=>setTimeout(r,3000));
+    const p=(await Capacitor.Plugins.LocalNotifications.getPending()).notifications;return JSON.stringify({t,total:p.length,mine:p.filter(n=>n.title==='Call grandma').length})`);
+  console.log(label);
+  const { total, mine } = JSON.parse(label);
+  assert(mine === 1 && total > 50, `alarms handed to the phone (${total})`);
+  assert(/exact|window=0/i.test(adb('shell', 'dumpsys', 'alarm').split(APP).slice(1).join(' ')), 'alarms are registered with the system');
+
+  for (const v of ['map', 'calendar', 'wellbeing', 'settings']) { await js(`location.hash='${v}'`); await wait(700); shot(`3-${v}`); }
+  adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); await wait(800);
+  assert(await js("return location.hash==='#today'"), 'back button returns to Today');
+
+  // Closed: the process is gone, as when Android clears it from memory
+  adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); await wait(1500);
+  adb('shell', 'am', 'kill', APP); await wait(1500);
+  let alive = ''; try { alive = adb('shell', 'pidof', APP).trim(); } catch { /* gone */ }
+  assert(!alive, 'the app is fully closed');
+  let rang = false; const began = Date.now();
+  while (!rang && Date.now() - began < 200e3) { await wait(4000); rang = shade().includes('Call grandma'); }
+  assert(rang, 'the reminder rang while the app was closed');
+  adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await wait(2500); shot('4-reminder');
+  adb('shell', 'cmd', 'statusbar', 'collapse');
+
+  start(); js = await attach(); await wait(1500);
+  assert(await js("return JSON.parse(localStorage['bevy.v1']).tasks.some(t=>t.title==='Call grandma')"), 'the plan is still there after reopening');
+  note('notice', 'All phone checks passed');
+} catch (e) {
+  try { shot('failed'); } catch { /* no screen */ }
+  let log = ''; try { log = adb('logcat', '-d', '-t', '4000').split('\n').filter((l) => /AndroidRuntime|Capacitor|chromium|LocalNotif/.test(l)).slice(-25).join('\n'); } catch { /* none */ }
+  note('error', `${e.message}\n${log}`);
+  process.exitCode = 1;
+}

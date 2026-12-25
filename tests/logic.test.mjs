@@ -207,3 +207,13 @@ test('reminders fire once, on time, and only when wanted', () => {
   assert.deepEqual(names(at(600), at(800)), []); // computer was asleep: too late to nag
   assert.equal((L.buildIcs(s, NOW).text.match(/BEGIN:VALARM/g) || []).length, 2);
 });
+test('phone alarms: future only, right moment after midnight, capped', () => {
+  const s = mk([
+    { title: 'Water', date: T, repeat: 'daily', times: ['09:00', '12:00'], dur: 5, done: { '2026-12-26#0': true } },
+    { title: 'Quiet', date: T, times: ['13:00'], remind: false }, { title: 'Late', date: T, times: ['00:15'] },
+  ]);
+  Object.assign(s.settings, { wake: '09:00', bed: '01:00' });
+  const u = L.upcoming(s, NOW, 2);
+  assert.deepEqual(u.map((x) => [x.title, x.at.getDate(), x.at.getHours(), x.at.getMinutes()]), [['Water', 25, 12, 0], ['Late', 26, 0, 15], ['Water', 26, 12, 0]]);
+  assert.equal(L.upcoming(s, NOW, 14, 5).length, 5);
+});

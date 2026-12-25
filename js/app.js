@@ -2,6 +2,9 @@ import * as L from './logic.js';
 
 const KEY = 'bevy.v1';
 const OLD_KEY = 'daymap.v1'; // the app's first name
+// Inside the Android app these are the phone's own features. Null on the website.
+const native = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins : null;
+const APK = 'https://github.com/SrushtiSriDatta/BEVY/releases/latest/download/BEVY.apk';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +26,7 @@ let state = load();
 const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set() };
 
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); queueAlarms(); return true; } catch (e) {
     console.error(e);
     toast('Could not save. Your browser is blocking storage or it is full.');
     return false;
@@ -367,24 +370,25 @@ const views = {
         <div class="pair"><label>Usual cycle, days <input type="number" name="cycleLen" min="15" max="60" value="${s.cycleLen}" required></label><label>Period lasts, days <input type="number" name="periodLen" min="1" max="12" value="${s.periodLen}" required></label></div>
         <button class="btn primary">Save settings</button></form></section>
       <section class="block"><h2>Reminders</h2>
-        <p>${s.notify ? ('Notification' in window && Notification.permission === 'granted' ? 'Reminders are on. They arrive while Bevy is open, even if you are looking at another tab.' : 'Reminders are on, but this browser is not allowing pop-ups, so they only show inside Bevy. Allow notifications for this site in your browser settings, then send a test.') : 'Get a message at the start of each task, with buttons for Done and Remind me in 10 minutes.'}</p>
+        <p>${s.notify && native ? 'Reminders are on. Each one has buttons for Done and In 10 minutes.' : s.notify ? ('Notification' in window && Notification.permission === 'granted' && !native ? 'Reminders are on. They arrive while Bevy is open, even if you are looking at another tab.' : 'Reminders are on, but this browser is not allowing pop-ups, so they only show inside Bevy. Allow notifications for this site in your browser settings, then send a test.') : 'Get a message at the start of each task, with buttons for Done and Remind me in 10 minutes.'}</p>
         <div class="btns"><button type="button" class="btn${s.notify ? '' : ' primary'}" data-act="notify">${s.notify ? 'Turn off reminders' : 'Turn on reminders'}</button>${s.notify ? '<button type="button" class="btn" data-act="notify-test">Send a test</button>' : ''}<button type="button" class="btn" data-act="water">Water times</button></div>
-        <h3>When Bevy is closed</h3><p>Browsers stop web apps once they are closed, so let your phone’s calendar do the ringing. Download the file, then add it to your calendar.</p>
+        ${native ? '<p class="hint">Your phone holds the next two weeks of reminders, so they ring even when BEVY is closed. Opening BEVY tops them up.</p>' : `<h3>When Bevy is closed</h3><p>Browsers stop web apps once they are closed, so let your phone’s calendar do the ringing. Download the file, then add it to your calendar.</p>
         <button type="button" class="btn" data-act="ics">Download calendar file</button>
-        <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Bevy and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Bevy calendar and import a fresh file.</li></ul></section>
-      <section class="block"><h2>Your data</h2><p>Everything is stored only in this browser. Nobody else can see it, and clearing browser data erases it, so save a backup every week or so.</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
+        <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Bevy and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Bevy calendar and import a fresh file.</li></ul>`}</section>
+      ${native ? '' : `<section class="block"><h2>BEVY for Android</h2><p>The app works like this website, and its reminders ring even when it is closed.</p><a class="btn primary" href="${APK}">Download the app</a><p class="hint">To bring your plan across, save a backup here and restore it in the app.</p></section>`}
+      <section class="block"><h2>Your data</h2><p>${native ? 'Everything is stored only on this phone. Nobody else can see it, and uninstalling BEVY erases it, so save a backup every week or so.' : 'Everything is stored only in this browser. Nobody else can see it, and clearing browser data erases it, so save a backup every week or so.'}</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
         <div class="btns"><button type="button" class="btn primary" data-act="backup">Save a backup</button><button type="button" class="btn" data-act="restore">Restore a backup</button><button type="button" class="btn danger" data-act="wipe">Erase everything</button></div>
         <input type="file" id="restore-file" accept=".json,application/json" hidden></section></div>`;
   },
 
   welcome() {
-    return `<form class="welcome" data-form="welcome"><div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div><h1>Let’s map your day</h1>
+    return `<form class="welcome" data-form="welcome"><div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div>${!native && /Android/.test(navigator.userAgent) ? `<a class="btn" href="${APK}">Get the Android app</a>` : ''}<h1>Let’s map your day</h1>
       <p>Tell me when your day starts and ends. I will place your routines, and you can change any of them later.</p>
       <div class="fields"><label>What should I call you? <input name="name" maxlength="40" autocomplete="given-name"></label>
       <div class="pair"><label>I wake up at <input type="time" name="wake" value="06:30" required></label><label>I go to bed at <input type="time" name="bed" value="22:30" required></label></div></div>
       <fieldset><legend>Put these on my map</legend>${L.PRESETS.map((p) => `<label class="check"><input type="checkbox" name="preset" value="${p.id}"${p.on ? ' checked' : ''}> ${p.label}</label>`).join('')}</fieldset>
       <label class="check"><input type="checkbox" name="cycleOn"> Track my menstrual cycle too</label>
-      <p class="hint">Everything you enter stays in this browser. There is no account and nothing is uploaded.</p>
+      <p class="hint">Everything you enter stays ${native ? 'on this phone' : 'in this browser'}. There is no account and nothing is uploaded.</p>
       <button class="btn primary big">Make my map</button></form>`;
   },
 };
@@ -416,6 +420,7 @@ const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function render() {
   const s = state.settings;
   document.documentElement.dataset.theme = s.theme === 'auto' ? (darkMq.matches ? 'dark' : 'light') : s.theme;
+  native?.SystemBars?.setStyle({ style: document.documentElement.dataset.theme === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {});
   const view = s.ready ? ui.view : 'welcome';
   // Redrawing replaces the elements, so remember what had focus and hand it back.
   const f = document.activeElement;
@@ -517,7 +522,14 @@ function toTomorrow(o) {
   const time = o.start === null ? undefined : L.findSlot(state, d, o.task.dur, o.start) || L.findSlot(state, d, o.task.dur, 0) || undefined;
   L.moveOccurrence(state, o.id, o.date, o.i, d, time);
 }
-function download(name, text, type) {
+async function download(name, text, type) {
+  if (native) { // a phone app has no downloads bar, so let the person choose where the file goes
+    try {
+      const { uri } = await native.Filesystem.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+      await native.Share.share({ title: name, files: [uri], dialogTitle: 'Save or send this file' });
+    } catch (e) { console.error(e); }
+    return;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click();
@@ -643,11 +655,13 @@ const acts = {
     const s = state.settings;
     if (s.notify) { commit(() => { s.notify = false; }, 'Reminders are off.', false); return; }
     let how = 'unsupported';
-    if ('Notification' in window) { try { how = await Notification.requestPermission(); } catch (e) { console.error(e); } }
+    if (native) how = (await native.LocalNotifications.requestPermissions()).display;
+    else if ('Notification' in window) { try { how = await Notification.requestPermission(); } catch (e) { console.error(e); } }
     // Even without permission, Bevy can still show reminders on its own page.
     commit(() => { state.settings.notify = true; state.settings.notifyAsked = true; });
     if (how === 'granted') { toast('Reminders are on.'); popup('Reminders are on', 'This is how Bevy will nudge you.', 'bevy-test'); }
     else if (how === 'unsupported') toast('This browser only allows reminders inside Bevy. On iPhone, add Bevy to your Home Screen and turn them on there.', null, '', 9000);
+    else if (native) toast('Notifications are off for BEVY. Allow them in your phone’s Settings, Apps, BEVY.', null, '', 9000);
     else toast('Your browser is blocking pop-up reminders, so they will only show inside Bevy. You can allow them in the browser’s site settings.', null, '', 9000);
   },
   'notify-no'() { commit(() => { state.settings.notifyAsked = true; }, 'Fine. You can turn them on in Settings.', false); },
@@ -664,7 +678,7 @@ const acts = {
     const t = today();
     commit(() => { state.settings.lastBackup = t; });
     download(`bevy-backup-${t}.json`, JSON.stringify(state, null, 1), 'application/json');
-    toast('Backup saved to your downloads.');
+    if (!native) toast('Backup saved to your downloads.');
   },
   restore: () => $('#restore-file').click(),
   wipe() { openDialog('Erase everything?', '<p>This removes every task, goal and wellbeing note from this browser. Without a backup it cannot be brought back.</p><div class="btns"><button type="button" class="btn danger" data-act="wipe-yes">Erase everything</button><button type="button" class="btn" data-act="close">Keep my data</button></div>'); },
@@ -822,6 +836,13 @@ wideMq.addEventListener('change', render);
 let last = L.clock(state.settings);
 /** Show a system notification. False if the browser will not allow it. */
 async function popup(title, body, tag, data) {
+  if (native) {
+    try {
+      if ((await native.LocalNotifications.checkPermissions()).display !== 'granted') return false;
+      await native.LocalNotifications.schedule({ notifications: [alarm({ title, body, at: new Date(Date.now() + 1000), ...data }, SNOOZE + 1)] });
+      return true;
+    } catch (e) { console.error(e); return false; }
+  }
   if (!('Notification' in window) || Notification.permission !== 'granted') return false;
   const opt = { body, tag, icon: 'icons/icon-192.png' };
   try {
@@ -831,17 +852,47 @@ async function popup(title, body, tag, data) {
     return true;
   } catch (e) { console.error(e); return false; }
 }
+/* On Android the phone itself holds the alarms, so they ring when BEVY is closed. */
+const SNOOZE = 2e9; // ids from here up are one-off nudges, below are the plan
+const alarm = (x, id) => ({ id, title: x.title, body: x.body, channelId: 'reminders', schedule: { at: x.at, allowWhileIdle: true }, ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : {}) });
+const alarmId = (x) => { let h = 7; for (const c of `${x.id}${x.key}${+x.at}${x.title}`) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0; return h % (SNOOZE - 1) + 1; };
+let alarmTimer, alarmWork = Promise.resolve();
+function queueAlarms() {
+  if (!native) return;
+  clearTimeout(alarmTimer);
+  alarmTimer = setTimeout(() => { alarmWork = alarmWork.then(syncAlarms).catch(console.error); }, 300);
+}
+async function syncAlarms() {
+  const LN = native.LocalNotifications;
+  const want = new Map(state.settings.notify ? L.upcoming(state).map((x) => [alarmId(x), x]) : []);
+  const have = (await LN.getPending()).notifications.map((n) => n.id).filter((id) => id < SNOOZE);
+  const stale = have.filter((id) => !want.has(id));
+  if (stale.length) await LN.cancel({ notifications: stale.map((id) => ({ id })) });
+  have.forEach((id) => want.delete(id));
+  if (want.size) await LN.schedule({ notifications: [...want].map(([id, x]) => alarm(x, id)) });
+}
+async function startNative() {
+  const { LocalNotifications: LN, App } = native;
+  App.addListener('backButton', () => { if (dlg.open) dlg.close(); else if (ui.view !== 'today') location.hash = 'today'; else App.exitApp(); });
+  LN.addListener('localNotificationActionPerformed', (e) => {
+    const x = e.notification.extra || {};
+    if (e.actionId === 'done' || e.actionId === 'snooze') reminderAct({ act: e.actionId, ...x });
+  });
+  await LN.createChannel({ id: 'reminders', name: 'Reminders', description: 'When a task or habit is due', importance: 4, visibility: 1, vibration: true });
+  await LN.registerActionTypes({ types: [{ id: 'task', actions: [{ id: 'done', title: 'Done' }, { id: 'snooze', title: 'In 10 minutes' }] }] });
+  queueAlarms();
+}
 let snoozed = [];
 function remind(o) {
   const body = o.quick ? `It is ${L.fmtTime(o.start)}.` : `${L.fmtTime(o.start)} to ${L.fmtTime(o.end)}`;
-  popup(o.task.title, body, `${o.id}${o.key}`, { id: o.id, key: o.key });
+  if (!native) popup(o.task.title, body, `${o.id}${o.key}`, { id: o.id, key: o.key }); // the phone rings by itself
   if (!document.hidden) toast(`${o.task.title}. ${body}`, () => reminderAct({ act: 'done', id: o.id, key: o.key }), 'Done', 30000);
 }
 function reminderAct({ act, id, key }) {
   const o = typeof key === 'string' && /^\d{4}-\d{2}-\d{2}#\d+$/.test(key) ? occOf(id, key) : null;
   if (!o) return;
   if (act === 'done') { if (!o.done) commit(() => { o.task.done[key] = true; }, `${o.task.title}: done.`); }
-  else if (act === 'snooze') { snoozed.push({ at: Date.now() + 6e5, id, key }); toast(`I will remind you about “${o.task.title}” in 10 minutes.`); }
+  else if (act === 'snooze') { if (native) native.LocalNotifications.schedule({ notifications: [alarm({ id, key, title: o.task.title, body: 'Here is your second nudge.', at: new Date(Date.now() + 6e5) }, SNOOZE + 2 + (Date.now() % 1e6))] }).catch(console.error); else snoozed.push({ at: Date.now() + 6e5, id, key }); toast(`I will remind you about “${o.task.title}” in 10 minutes.`); }
 }
 function reminders(a, b) {
   if (!state.settings.notify) return;
@@ -851,6 +902,7 @@ function reminders(a, b) {
   due.forEach(remind);
 }
 function tick() {
+  if (native && !document.hidden && L.clock(state.settings).date !== last.date) queueAlarms();
   const now = L.clock(state.settings);
   if (now.min === last.min && now.date === last.date) return;
   const before = last;
@@ -869,4 +921,5 @@ route();
   if (q.has('act')) { reminderAct({ act: q.get('act'), id: q.get('id'), key: q.get('key') }); history.replaceState(null, '', location.pathname + location.hash); }
 }
 navigator.serviceWorker?.addEventListener('message', (e) => reminderAct(e.data || {}));
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
+if (native) startNative().catch(console.error);
+else if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
