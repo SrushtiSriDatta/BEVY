@@ -1,6 +1,6 @@
-# Bevy
+# BEVY
 
-**BE** a better **V**ersion of **Y**ourself.
+![BEVY: Be a better version of yourself](icons/bevy-banner.png)
 
 A private day planner that works like a mentor. It puts your tasks, routines, weekly goals, groceries, sleep and cycle on one map of the day and tells you what to do now.
 
