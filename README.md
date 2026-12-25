@@ -2,6 +2,8 @@
 
 ![BEVY: Be a better version of yourself](icons/bevy-banner.png)
 
+**Open the app:** https://srushtisridatta.github.io/BEVY/
+
 A private day planner that works like a mentor. It puts your tasks, routines, weekly goals, groceries, sleep and cycle on one map of the day and tells you what to do now.
 
 - **Today:** what to do now, what is next, a timeline, and advice when you have planned too much, two things overlap, or old tasks pile up
@@ -26,11 +28,10 @@ It is plain HTML, CSS and JavaScript with no build step.
 
 Then open http://localhost:8123. Run the tests with `node --test` (Node 20 or newer).
 
-## Publish it free on GitHub Pages
+## Install it on your phone
 
-1. Push these files to a public GitHub repository.
-2. In the repository open **Settings, Pages**.
-3. Under **Branch** choose `main` and `/ (root)`, then **Save**.
-4. After a minute or two the app is at `https://YOUR-USERNAME.github.io/REPOSITORY-NAME/`.
+Open the link above, then choose **Add to Home Screen** (iPhone, Safari) or **Install app** (Android, Chrome).
 
-On your phone, open that address and choose **Add to Home Screen** or **Install app**.
+## Host your own copy
+
+Fork the repository, then in **Settings, Pages** choose the `main` branch and `/ (root)`.
