@@ -217,3 +217,31 @@ test('phone alarms: future only, right moment after midnight, capped', () => {
   assert.deepEqual(u.map((x) => [x.title, x.at.getDate(), x.at.getHours(), x.at.getMinutes()]), [['Water', 25, 12, 0], ['Late', 26, 0, 15], ['Water', 26, 12, 0]]);
   assert.equal(L.upcoming(s, NOW, 14, 5).length, 5);
 });
+
+test('people can add, rename and remove their own areas without limit', () => {
+  const s = mk([]), st = s.settings;
+  const garden = L.addArea(st, { name: 'Garden', focus: true });
+  assert.equal(L.addArea(st, { name: ' garden ' }), garden);
+  for (let i = 0; i < 60; i++) L.addArea(st, { name: `Area ${i}` });
+  assert.equal(L.areasOf(st).length, 71);
+  const parse = (x) => L.parseQuick(x, st, new Date(2026, 11, 25, 9)).cat;
+  assert.equal(parse('Water the garden 6pm'), garden);
+  assert.equal(parse('Buy pots #garden'), garden);
+  assert.equal(parse('Gardenia show 6pm'), 'personal');
+  L.addArea(st, { name: 'C++ (hard)' });
+  assert.equal(L.areaName(st, parse('Practise C++ (hard) 6pm')), 'C++ (hard)');
+  assert.equal(L.areaName(st, parse('\u0938\u0902\u0917\u0940\u0924 #C++')), 'Personal');
+  s.tasks.push(L.newTask({ title: 'Dig', cat: garden, date: T, times: ['10:00'], dur: 60 }));
+  assert.equal(L.loadOf(L.occurrences(s, T)), 60);
+  assert.equal(L.lifeMap(s, [T]).branches[0].cat, garden);
+  const back = L.normalize(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual([back.tasks[0].cat, back.settings.areas.length], [garden, 62]);
+  L.removeArea(s, garden); L.removeArea(s, 'potd'); L.removeArea(s, 'personal');
+  assert.equal(s.tasks[0].cat, 'personal');
+  assert.deepEqual(st.hiddenAreas, ['potd']);
+  assert.ok(!L.lifeMap(s, [T]).empty.includes('potd'));
+  assert.equal(L.addArea(st, { name: 'POTD' }), 'potd');
+  assert.deepEqual(st.hiddenAreas, []);
+  const bad = L.normalize({ settings: { areas: [{ id: 'x}body{', name: 'A', tint: 'url(x)' }, { name: '' }, null], hiddenAreas: ['personal', 'zz'] }, tasks: [] }).settings;
+  assert.match(bad.areas[0].id, /^\w+$/); assert.equal(bad.areas[0].tint, 'personal'); assert.deepEqual([bad.areas.length, bad.hiddenAreas], [1, []]);
+});

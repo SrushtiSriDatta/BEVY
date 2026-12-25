@@ -58,7 +58,11 @@ const PATHS = {
   left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
-const catOptions = (sel) => Object.entries(L.CATS).map(([k, v]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${v}</option>`).join('');
+const area = (id) => esc(L.areaName(state.settings, id));
+const catField = (sel) => `<div class="area-pick"><label>Area <select name="cat">${L.areasOf(state.settings).filter((a) => !a.hidden || a.id === sel).map((a) => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="+new">Create a new area…</option></select></label>
+  <label class="new-area" hidden>Name of the new area <input name="newArea" maxlength="30" placeholder="Garden, Music, Prayer"></label></div>`;
+/** The chosen area's id, creating it first if the person typed a new one. Call inside commit. */
+const pickCat = (fd) => (fd.get('cat') === '+new' ? L.addArea(state.settings, { name: fd.get('newArea') }) : fd.get('cat'));
 const dayToggles = (name, sel = []) => `<div class="days">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label><input type="checkbox" name="${name}" value="${d}"${sel.includes(d) ? ' checked' : ''}><span>${L.DAY_NAMES[d].slice(0, 3)}</span></label>`).join('')}</div>`;
 
 let toastTimer;
@@ -79,7 +83,7 @@ function rowHtml(o, live) {
   const isNow = live?.current === o;
   const late = live && live.missed.includes(o);
   const time = o.start !== null ? L.fmtTime(o.start) : '';
-  const meta = [L.CATS[t.cat], o.start !== null && !o.quick ? L.fmtDur(t.dur) : '', late ? 'not done yet' : ''].filter(Boolean).join(', ');
+  const meta = [area(t.cat), o.start !== null && !o.quick ? L.fmtDur(t.dur) : '', late ? 'not done yet' : ''].filter(Boolean).join(', ');
   return `<li class="row cat-${t.cat}${o.done ? ' done' : ''}${o.quick ? ' quick' : ''}${isNow ? ' now' : ''}">
     <span class="row-time">${time}</span>
     <button type="button" class="stop" data-act="toggle" data-id="${t.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(t.title)}${time ? ` at ${time}` : ''}, done">${icon('check')}</button>
@@ -217,7 +221,7 @@ function mapHtml(m, name) {
       else lines.push(`<path class="${c}" style="stroke-width:${w}px" d="M${x.root} ${cy - 20}Q${x.root} ${cy} ${x.cat} ${cy}"/>`);
       trunkEnd = cy - 20;
       const mid = wide ? `left:${at(x.cat)}%;` : `left:${x.cat}%;width:${x.catEdge - x.cat}%;`;
-      nodes.push(`<button type="button" class="m-cat ${c}" style="${mid}top:${cy}px" data-act="map-fold" data-id="${b.cat}" aria-expanded="${!fold}"><strong>${L.CATS[b.cat]}</strong><span>${b.done} of ${b.total}, ${L.fmtDur(b.min)}</span></button>`);
+      nodes.push(`<button type="button" class="m-cat ${c}" style="${mid}top:${cy}px" data-act="map-fold" data-id="${b.cat}" aria-expanded="${!fold}"><strong>${area(b.cat)}</strong><span>${b.done} of ${b.total}, ${L.fmtDur(b.min)}</span></button>`);
       if (!fold) b.items.forEach((it, i) => {
         const ly = cy + (i - (b.items.length - 1) / 2) * ROW, all = it.done === it.total, o = it.first;
         curve(at(wide ? x.catEdge - 4 : x.catEdge - 2), cy, at(x.leaf), ly, `${c}${all ? ' done' : ''}`, 2);
@@ -268,9 +272,9 @@ const views = {
     const big = [...m.branches].sort((a, b) => b.min - a.min)[0];
     const span = (k, v) => `<button type="button" class="btn" data-act="map-span" data-n="${k}" aria-pressed="${ui.mapSpan === k}">${v}</button>`;
     return `<header class="head"><div><p>${week ? `${L.fmtDate(mon)} to ${L.fmtDate(L.addDays(mon, 6))}` : `${L.DAY_NAMES[L.dow(t)]}, ${L.fmtDate(t)}`}</p><h1>Your life, mapped</h1></div><div class="btns span">${span('day', 'Today')}${span('week', 'This week')}</div></header>
-      ${big ? `<p>Most of your time ${week ? 'this week' : 'today'} goes to <strong>${L.CATS[big.cat]}</strong>, ${L.fmtDur(big.min)}. <span class="hint">A thicker branch means more time. Tap an area to fold it.</span></p>${mapHtml(m, state.settings.name || 'You')}`
+      ${big ? `<p>Most of your time ${week ? 'this week' : 'today'} goes to <strong>${area(big.cat)}</strong>, ${L.fmtDur(big.min)}. <span class="hint">A thicker branch means more time. Tap an area to fold it.</span></p>${mapHtml(m, state.settings.name || 'You')}`
         : `<div class="blank"><h2>Nothing is planned ${week ? 'this week' : 'today'}</h2><p>Add a task on the Today page and it grows a branch here.</p></div>`}
-      ${m.empty.length ? `<section class="block"><h2>Areas with nothing planned</h2><p class="hint">That can be a choice. If one matters to you, add something small.</p><div class="btns">${m.empty.map((c) => `<button type="button" class="btn small area cat-${c}" data-act="map-add" data-id="${c}">${icon('plus')}${L.CATS[c]}</button>`).join('')}</div></section>` : ''}`;
+      <section class="block"><h2>${m.empty.length ? 'Areas with nothing planned' : 'Your areas'}</h2><p class="hint">${m.empty.length ? 'That can be a choice. If one matters to you, add something small.' : 'Every area has something planned.'} You can also make an area for anything you like.</p><div class="btns">${m.empty.map((c) => `<button type="button" class="btn small area cat-${c}" data-act="map-add" data-id="${c}">${icon('plus')}${area(c)}</button>`).join('')}<button type="button" class="btn small" data-act="area-new">Create your own area</button></div></section>`;
   },
 
   calendar() {
@@ -307,7 +311,7 @@ const views = {
     const goals = state.goals.filter((g) => g.week === w);
     const cards = goals.map((g) => {
       const p = L.goalProgress(state, g, t);
-      return `<article class="goal cat-${g.cat}"><header><div><h2>${esc(g.title)}</h2><p>${L.CATS[g.cat]}</p></div><p class="count"><strong>${p.done}</strong> of ${p.target}</p></header>
+      return `<article class="goal cat-${g.cat}"><header><div><h2>${esc(g.title)}</h2><p>${area(g.cat)}</p></div><p class="count"><strong>${p.done}</strong> of ${p.target}</p></header>
         <div class="bar" aria-hidden="true"><i style="width:${Math.min(100, (p.done / p.target) * 100)}%"></i></div>
         <ul class="sessions">${p.sessions.map((o) => `<li class="${o.done ? 'done' : ''}"><button type="button" class="tick" data-act="toggle" data-id="${o.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${L.DAY_NAMES[L.dow(o.date)]} session done">${icon('check')}</button><button type="button" class="link" data-act="edit" data-id="${o.id}" data-date="${o.date}">${L.DAY_NAMES[L.dow(o.date)].slice(0, 3)}${o.start !== null ? ` ${L.fmtTime(o.start)}` : ''}</button></li>`).join('')}</ul>
         ${p.done >= p.target ? '<p class="hint">Goal reached. Well done.</p>' : p.short && w >= cur ? `<p class="hint">${plural(p.short, 'session')} still to be placed on the calendar.</p>` : ''}
@@ -369,6 +373,9 @@ const views = {
         <label class="check"><input type="checkbox" name="cycleOn"${s.cycleOn ? ' checked' : ''}> Track my menstrual cycle</label>
         <div class="pair"><label>Usual cycle, days <input type="number" name="cycleLen" min="15" max="60" value="${s.cycleLen}" required></label><label>Period lasts, days <input type="number" name="periodLen" min="1" max="12" value="${s.periodLen}" required></label></div>
         <button class="btn primary">Save settings</button></form></section>
+      <section class="block"><h2>Areas of life</h2><p>Rename these, change their colours, remove what you do not need, and add as many of your own as you like.</p>
+        <ul class="areas">${L.areasOf(s).filter((a) => !a.hidden).map((a) => `<li><button type="button" class="cat-${a.id}" data-act="area-edit" data-id="${a.id}" aria-label="Change ${esc(a.name)}"><i></i>${esc(a.name)}</button></li>`).join('')}</ul>
+        <div class="btns"><button type="button" class="btn primary" data-act="area-new">Create an area</button>${s.hiddenAreas.map((c) => `<button type="button" class="btn small" data-act="area-back" data-id="${c}">Bring back ${area(c)}</button>`).join('')}</div></section>
       <section class="block"><h2>Reminders</h2>
         <p>${s.notify && native ? 'Reminders are on. Each one has buttons for Done and In 10 minutes.' : s.notify ? ('Notification' in window && Notification.permission === 'granted' && !native ? 'Reminders are on. They arrive while Bevy is open, even if you are looking at another tab.' : 'Reminders are on, but this browser is not allowing pop-ups, so they only show inside Bevy. Allow notifications for this site in your browser settings, then send a test.') : 'Get a message at the start of each task, with buttons for Done and Remind me in 10 minutes.'}</p>
         <div class="btns"><button type="button" class="btn${s.notify ? '' : ' primary'}" data-act="notify">${s.notify ? 'Turn off reminders' : 'Turn on reminders'}</button>${s.notify ? '<button type="button" class="btn" data-act="notify-test">Send a test</button>' : ''}<button type="button" class="btn" data-act="water">Water times</button></div>
@@ -387,6 +394,7 @@ const views = {
       <div class="fields"><label>What should I call you? <input name="name" maxlength="40" autocomplete="given-name"></label>
       <div class="pair"><label>I wake up at <input type="time" name="wake" value="06:30" required></label><label>I go to bed at <input type="time" name="bed" value="22:30" required></label></div></div>
       <fieldset><legend>Put these on my map</legend>${L.PRESETS.map((p) => `<label class="check"><input type="checkbox" name="preset" value="${p.id}"${p.on ? ' checked' : ''}> ${p.label}</label>`).join('')}</fieldset>
+      <label class="own">Add anything else of your own, one per line <textarea name="own" rows="3" maxlength="2000" placeholder="Practise guitar daily 7pm for 30m&#10;Water the plants every Sunday 8am"></textarea></label>
       <label class="check"><input type="checkbox" name="cycleOn"> Track my menstrual cycle too</label>
       <p class="hint">Everything you enter stays ${native ? 'on this phone' : 'in this browser'}. There is no account and nothing is uploaded.</p>
       <button class="btn primary big">Make my map</button></form>`;
@@ -422,6 +430,7 @@ function render() {
   document.documentElement.dataset.theme = s.theme === 'auto' ? (darkMq.matches ? 'dark' : 'light') : s.theme;
   native?.SystemBars?.setStyle({ style: document.documentElement.dataset.theme === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {});
   const view = s.ready ? ui.view : 'welcome';
+  $('#area-tints').textContent = s.areas.map((a) => `.cat-${a.id}{--c:var(--${a.tint})}`).join('');
   // Redrawing replaces the elements, so remember what had focus and hand it back.
   const f = document.activeElement;
   const sel = f && $('#main').contains(f) ? (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? ['act', 'id', 'key', 'date', 'n'].filter((k) => f.dataset[k]).map((k) => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : null) : null;
@@ -456,9 +465,9 @@ function taskDialog(t, date) {
   const goals = state.goals.filter((g) => g.week >= L.mondayOf(today()) || g.id === t.goalId);
   openDialog(isNew ? 'New task' : 'Edit task', `<form data-form="task" data-id="${t.id}" class="fields">
     <label>What needs doing <input name="title" maxlength="120" value="${esc(t.title)}" required></label>
-    <div class="pair"><label>Kind <select name="cat">${catOptions(t.cat)}</select></label><label>Minutes it takes <input type="number" name="dur" min="1" max="720" value="${t.dur}" required></label></div>
-    <div class="pair"><label>Repeats <select name="repeat">${[['none', 'Just once'], ['daily', 'Every day'], ['weekly', 'On chosen days']].map(([k, v]) => `<option value="${k}"${t.repeat === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
-      <label><span class="date-label">Date</span> <input type="date" name="date" value="${t.date}" required></label></div>
+    ${catField(t.cat)}
+    <div class="pair"><label>Minutes it takes <input type="number" name="dur" min="1" max="720" value="${t.dur}" required></label><label>Repeats <select name="repeat">${[['none', 'Just once'], ['daily', 'Every day'], ['weekly', 'On chosen days']].map(([k, v]) => `<option value="${k}"${t.repeat === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>
+    <label><span class="date-label">Date</span> <input type="date" name="date" value="${t.date}" required></label>
     <div class="only-weekly">${dayToggles('days', t.days.length ? t.days : [L.dow(t.date)])}</div>
     <label class="only-repeat">Last day, if any <input type="date" name="until" value="${t.until || ''}"></label>
     <div class="times"><span>At what time</span><div class="time-list">${shown.map((x, i) => timeRow(x, i)).join('')}</div><button type="button" class="link" data-act="time-add">Add a time</button></div>
@@ -535,11 +544,21 @@ async function download(name, text, type) {
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+function areaDialog(a) {
+  const isNew = !a, used = L.areasOf(state.settings).map((x) => x.tint);
+  const tint = a?.tint || L.TINTS.find((t) => !used.includes(t)) || L.TINTS[used.length % L.TINTS.length];
+  openDialog(isNew ? 'Create an area' : 'Change this area', `<form data-form="area" data-id="${a?.id || ''}" class="fields">
+    <label>Name <input name="name" maxlength="30" value="${esc(a?.name)}" placeholder="Garden, Music, Prayer" required></label>
+    <fieldset class="tints"><legend>Colour</legend>${L.TINTS.map((t, i) => `<label><input type="radio" name="tint" value="${t}" aria-label="Colour ${i + 1}"${t === tint ? ' checked' : ''}><span style="--c:var(--${t})"></span></label>`).join('')}</fieldset>
+    <label class="check"><input type="checkbox" name="focus"${a?.focus ? ' checked' : ''}> It needs focus, so count it when checking if my day is too full</label>
+    ${isNew ? '<p class="hint">Tasks that mention this name go here by themselves.</p>' : ''}
+    <div class="btns"><button class="btn primary">${isNew ? 'Create area' : 'Save'}</button>${isNew || a.id === 'personal' ? '' : `<button type="button" class="btn danger" data-act="area-del" data-id="${a.id}">Remove</button>`}</div></form>`);
+}
 const newGoalDialog = () => {
   const w = ui.goalWeek, t = today();
   const from = w > t ? w : t;
   openDialog('New weekly goal', `<form data-form="goal" class="fields"><label>What do you want to finish this week? <input name="title" maxlength="120" placeholder="Finish arrays and strings" required></label>
-    <label>Kind <select name="cat">${catOptions('study')}</select></label>
+    ${catField('study')}
     <div><span class="lab">Work on it on these days</span>${dayToggles('days', [1, 3, 5].filter((d) => L.addDays(w, (d + 6) % 7) >= from))}</div>
     <div class="pair"><label>Start at <input type="time" name="time" value="18:00"></label><label>Minutes each time <input type="number" name="dur" min="5" max="720" value="60" required></label></div>
     <div class="btns"><button class="btn primary">Add goal</button></div></form>`);
@@ -550,6 +569,14 @@ const acts = {
   'map-span'(d) { ui.mapSpan = d.n; render(); },
   'map-fold'(d) { if (!ui.mapFold.delete(d.id)) ui.mapFold.add(d.id); render(); },
   'map-add'(d) { taskDialog(L.newTask({ cat: d.id, date: today() }), today()); },
+  'area-new': () => areaDialog(),
+  'area-edit'(d) { areaDialog(L.areasOf(state.settings).find((a) => a.id === d.id)); },
+  'area-back'(d) { commit(() => { state.settings.hiddenAreas = state.settings.hiddenAreas.filter((x) => x !== d.id); }); },
+  'area-del'(d) {
+    const own = !L.CATS[d.id], n = state.tasks.filter((t) => t.cat === d.id).length;
+    commit(() => L.removeArea(state, d.id), own && n ? `Removed. ${plural(n, 'task')} moved to ${L.areaName(state.settings, 'personal')}.` : n ? 'Removed from your choices. Its tasks are still on your map.' : 'Removed.');
+    dlg.close();
+  },
   earlier() { ui.showEarlier = !ui.showEarlier; render(); },
   toggle(d) {
     const t = findTask(d.id); if (!t) return;
@@ -713,6 +740,7 @@ const forms = {
     if (repeat === 'weekly' && !days.length) { toast('Choose at least one day.'); return; }
     const until = repeat !== 'none' && fd.get('until') ? fd.get('until') : null;
     if (until && until < date) { toast('The last day is before the start.'); return; }
+    if (fd.get('cat') === '+new' && !fd.get('newArea').trim()) { toast('Give the new area a name.'); return; }
     const rows = $$('input[name=time]', f).filter((x) => x.value);
     commit(() => {
       // Times can be removed or added; carry each tick over to its time's new position.
@@ -722,13 +750,25 @@ const forms = {
       const remap = (o) => Object.fromEntries(Object.entries(o).flatMap(([k, v]) => { const [d, i] = k.split('#'); return i in map ? [[`${d}#${map[i]}`, v]] : []; }));
       const dateMoved = repeat === 'none' && t.date !== date;
       Object.assign(t, {
-        title, cat: fd.get('cat'), dur: Math.min(720, Math.max(1, Math.round(+fd.get('dur')) || 30)), repeat, days: repeat === 'weekly' ? days : [], until,
+        title, cat: pickCat(fd), dur: Math.min(720, Math.max(1, Math.round(+fd.get('dur')) || 30)), repeat, days: repeat === 'weekly' ? days : [], until,
         done: dateMoved ? {} : remap(t.done), moved: repeat === 'none' ? {} : remap(t.moved),
         date, times: rows.map((x) => x.value), star: fd.has('star'), remind: fd.has('remind'), note: fd.get('note').trim(), goalId: fd.get('goalId') || null,
       });
       if (t.repeat === 'none') t.skip = {};
       if (!state.tasks.includes(t)) state.tasks.push(t);
     }, 'Saved.');
+    dlg.close();
+  },
+  area(f, fd) {
+    const name = fd.get('name').trim(); if (!name) return;
+    const s = state.settings, id = f.dataset.id, x = { name, tint: fd.get('tint'), focus: fd.has('focus') };
+    const same = L.findArea(s, name);
+    if (same && same.id !== id && !(same.hidden && !id)) { toast(`You already have an area called ${same.name}.`); return; }
+    commit(() => {
+      if (!id) { L.addArea(s, x); return; }
+      const a = s.areas.find((y) => y.id === id);
+      if (a) Object.assign(a, x); else s.areas.push({ id, ...x });
+    }, id ? 'Saved.' : `${name} is ready. Add a task to see it on your map.`);
     dlg.close();
   },
   times(f, fd) {
@@ -746,8 +786,9 @@ const forms = {
     const w = ui.goalWeek, days = fd.getAll('days').map((d) => L.addDays(w, (+d + 6) % 7)).sort();
     if (!days.length) { toast('Choose at least one day to work on it.'); return; }
     if (w >= L.mondayOf(today()) && days.some((d) => d < today())) { toast('Some of those days are already over. Choose days from today on.'); return; }
-    const g = { id: L.uid(), title, cat: fd.get('cat'), week: w, target: days.length };
+    if (fd.get('cat') === '+new' && !fd.get('newArea').trim()) { toast('Give the new area a name.'); return; }
     commit(() => {
+      const g = { id: L.uid(), title, cat: pickCat(fd), week: w, target: days.length };
       state.goals.push(g);
       days.forEach((date) => state.tasks.push(L.newTask({ title, cat: g.cat, goalId: g.id, date, dur: +fd.get('dur'), times: fd.get('time') ? [fd.get('time')] : [] })));
     }, `Goal added with ${plural(days.length, 'session')} on your calendar.`);
@@ -782,6 +823,10 @@ const forms = {
     commit(() => {
       Object.assign(state.settings, { name: fd.get('name').trim(), wake: fd.get('wake'), bed: fd.get('bed'), cycleOn: fd.has('cycleOn'), ready: true });
       state.tasks = L.buildRoutines(fd.getAll('preset'), state.settings, today());
+      for (const line of fd.get('own').split('\n').map((x) => x.trim().slice(0, 160)).filter(Boolean)) {
+        const { dateGiven, ...rest } = L.parseQuick(line, state.settings);
+        state.tasks.push(L.newTask(rest));
+      }
       // Joining mid-day should not start with a list of failures.
       const c = L.clock(state.settings);
       L.occurrences(state, c.date).forEach((o) => { if (o.n === 1 && o.end <= c.min) o.task.skip[c.date] = true; });
@@ -815,10 +860,14 @@ document.addEventListener('input', (e) => {
   const v = e.target.value.trim();
   if (!v) { $('#qa-preview').textContent = ''; return; }
   const p = quickParse(e.target.form, v);
-  $('#qa-preview').textContent = `${p.title}: ${L.describeWhen(p, today())}, ${L.fmtDur(p.dur)}, ${L.CATS[p.cat]}`;
+  $('#qa-preview').textContent = `${p.title}: ${L.describeWhen(p, today())}, ${L.fmtDur(p.dur)}, ${L.areaName(state.settings, p.cat)}`;
 });
 document.addEventListener('change', async (e) => {
   if (e.target.name === 'repeat') syncTaskForm();
+  if (e.target.name === 'cat') {
+    const box = $('.new-area', e.target.closest('.area-pick')), on = e.target.value === '+new';
+    box.hidden = !on; $('input', box).required = on; if (on) $('input', box).focus();
+  }
   if (e.target.id === 'restore-file' && e.target.files[0]) {
     try {
       const next = L.normalize(JSON.parse(await e.target.files[0].text()));
