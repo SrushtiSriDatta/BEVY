@@ -207,3 +207,56 @@ test('reminders fire once, on time, and only when wanted', () => {
   assert.deepEqual(names(at(600), at(800)), []); // computer was asleep: too late to nag
   assert.equal((L.buildIcs(s, NOW).text.match(/BEGIN:VALARM/g) || []).length, 2);
 });
+test('phone alarms: future only, right moment after midnight, capped', () => {
+  const s = mk([
+    { title: 'Water', date: T, repeat: 'daily', times: ['09:00', '12:00'], dur: 5, done: { '2026-12-26#0': true } },
+    { title: 'Quiet', date: T, times: ['13:00'], remind: false }, { title: 'Late', date: T, times: ['00:15'] },
+  ]);
+  Object.assign(s.settings, { wake: '09:00', bed: '01:00' });
+  const u = L.upcoming(s, NOW, 2);
+  assert.deepEqual(u.map((x) => [x.title, x.at.getDate(), x.at.getHours(), x.at.getMinutes()]), [['Water', 25, 12, 0], ['Late', 26, 0, 15], ['Water', 26, 12, 0]]);
+  assert.equal(L.upcoming(s, NOW, 14, 5).length, 5);
+});
+
+test('people can add, rename and remove their own areas without limit', () => {
+  const s = mk([]), st = s.settings;
+  const garden = L.addArea(st, { name: 'Garden', focus: true });
+  assert.equal(L.addArea(st, { name: ' garden ' }), garden);
+  for (let i = 0; i < 60; i++) L.addArea(st, { name: `Area ${i}` });
+  assert.equal(L.areasOf(st).length, 71);
+  const parse = (x) => L.parseQuick(x, st, new Date(2026, 11, 25, 9)).cat;
+  assert.equal(parse('Water the garden 6pm'), garden);
+  assert.equal(parse('Buy pots #garden'), garden);
+  assert.equal(parse('Gardenia show 6pm'), 'personal');
+  L.addArea(st, { name: 'C++ (hard)' });
+  assert.equal(L.areaName(st, parse('Practise C++ (hard) 6pm')), 'C++ (hard)');
+  assert.equal(L.areaName(st, parse('\u0938\u0902\u0917\u0940\u0924 #C++')), 'Personal');
+  s.tasks.push(L.newTask({ title: 'Dig', cat: garden, date: T, times: ['10:00'], dur: 60 }));
+  assert.equal(L.loadOf(L.occurrences(s, T)), 60);
+  assert.equal(L.lifeMap(s, [T]).branches[0].cat, garden);
+  const back = L.normalize(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual([back.tasks[0].cat, back.settings.areas.length], [garden, 62]);
+  L.removeArea(s, garden); L.removeArea(s, 'potd'); L.removeArea(s, 'personal');
+  assert.equal(s.tasks[0].cat, 'personal');
+  assert.deepEqual(st.hiddenAreas, ['potd']);
+  assert.ok(!L.lifeMap(s, [T]).empty.includes('potd'));
+  assert.equal(L.addArea(st, { name: 'POTD' }), 'potd');
+  assert.deepEqual(st.hiddenAreas, []);
+  const bad = L.normalize({ settings: { areas: [{ id: 'x}body{', name: 'A', tint: 'url(x)' }, { name: '' }, null], hiddenAreas: ['personal', 'zz'] }, tasks: [] }).settings;
+  assert.match(bad.areas[0].id, /^\w+$/); assert.equal(bad.areas[0].tint, 'personal'); assert.deepEqual([bad.areas.length, bad.hiddenAreas], [1, []]);
+});
+
+test('screen time: limit, average, phone data and advice', () => {
+  const s = mk([{ title: 'Read', date: T, times: ['18:00'] }], { sleep: { [T]: { bed: '22:30', wake: '06:30', q: 2 } } });
+  const at = (h) => new Date(2026, 11, 25, h);
+  assert.equal(L.screenSummary(s, T).min, null);
+  assert.ok(!L.mentor(s, at(15)).some((m) => m.id === 'screen'));
+  assert.equal(L.mergeScreen(s, [{ date: '2026-12-24', minutes: 120 }, { date: T, minutes: 250 }], T), true);
+  assert.equal(L.mergeScreen(s, [{ date: '2026-12-24', minutes: 40 }, { date: T, minutes: 250 }], T), false);
+  const x = L.screenSummary(s, T);
+  assert.deepEqual([x.min, x.over, x.avg, x.days.length], [250, 70, 120, 7]);
+  assert.match(L.mentor(s, at(15)).find((m) => m.id === 'screen').text, /4 h 10 min of screen time today, 1 h 10 min over your limit.*6:00 PM/);
+  const n = L.normalize({ settings: { screenLimit: 5 }, tasks: [], screen: { [T]: 5000, bad: 3, '2026-12-24': 'x' } });
+  assert.deepEqual([n.settings.screenLimit, n.screen], [30, { [T]: 1440 }]);
+  assert.deepEqual(L.normalize({ settings: {}, tasks: [] }).screen, {});
+});

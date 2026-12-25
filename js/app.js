@@ -2,6 +2,9 @@ import * as L from './logic.js';
 
 const KEY = 'bevy.v1';
 const OLD_KEY = 'daymap.v1'; // the app's first name
+// Inside the Android app these are the phone's own features. Null on the website.
+const native = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins : null;
+const APK = 'https://github.com/SrushtiSriDatta/BEVY/releases/latest/download/BEVY.apk';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,10 +23,10 @@ function load() {
   return L.emptyState();
 }
 let state = load();
-const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set() };
+const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false };
 
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); queueAlarms(); return true; } catch (e) {
     console.error(e);
     toast('Could not save. Your browser is blocking storage or it is full.');
     return false;
@@ -55,7 +58,11 @@ const PATHS = {
   left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
-const catOptions = (sel) => Object.entries(L.CATS).map(([k, v]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${v}</option>`).join('');
+const area = (id) => esc(L.areaName(state.settings, id));
+const catField = (sel) => `<div class="area-pick"><label>Area <select name="cat">${L.areasOf(state.settings).filter((a) => !a.hidden || a.id === sel).map((a) => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}<option value="+new">Create a new area…</option></select></label>
+  <label class="new-area" hidden>Name of the new area <input name="newArea" maxlength="30" placeholder="Garden, Music, Prayer"></label></div>`;
+/** The chosen area's id, creating it first if the person typed a new one. Call inside commit. */
+const pickCat = (fd) => (fd.get('cat') === '+new' ? L.addArea(state.settings, { name: fd.get('newArea') }) : fd.get('cat'));
 const dayToggles = (name, sel = []) => `<div class="days">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label><input type="checkbox" name="${name}" value="${d}"${sel.includes(d) ? ' checked' : ''}><span>${L.DAY_NAMES[d].slice(0, 3)}</span></label>`).join('')}</div>`;
 
 let toastTimer;
@@ -76,7 +83,7 @@ function rowHtml(o, live) {
   const isNow = live?.current === o;
   const late = live && live.missed.includes(o);
   const time = o.start !== null ? L.fmtTime(o.start) : '';
-  const meta = [L.CATS[t.cat], o.start !== null && !o.quick ? L.fmtDur(t.dur) : '', late ? 'not done yet' : ''].filter(Boolean).join(', ');
+  const meta = [area(t.cat), o.start !== null && !o.quick ? L.fmtDur(t.dur) : '', late ? 'not done yet' : ''].filter(Boolean).join(', ');
   return `<li class="row cat-${t.cat}${o.done ? ' done' : ''}${o.quick ? ' quick' : ''}${isNow ? ' now' : ''}">
     <span class="row-time">${time}</span>
     <button type="button" class="stop" data-act="toggle" data-id="${t.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(t.title)}${time ? ` at ${time}` : ''}, done">${icon('check')}</button>
@@ -214,7 +221,7 @@ function mapHtml(m, name) {
       else lines.push(`<path class="${c}" style="stroke-width:${w}px" d="M${x.root} ${cy - 20}Q${x.root} ${cy} ${x.cat} ${cy}"/>`);
       trunkEnd = cy - 20;
       const mid = wide ? `left:${at(x.cat)}%;` : `left:${x.cat}%;width:${x.catEdge - x.cat}%;`;
-      nodes.push(`<button type="button" class="m-cat ${c}" style="${mid}top:${cy}px" data-act="map-fold" data-id="${b.cat}" aria-expanded="${!fold}"><strong>${L.CATS[b.cat]}</strong><span>${b.done} of ${b.total}, ${L.fmtDur(b.min)}</span></button>`);
+      nodes.push(`<button type="button" class="m-cat ${c}" style="${mid}top:${cy}px" data-act="map-fold" data-id="${b.cat}" aria-expanded="${!fold}"><strong>${area(b.cat)}</strong><span>${b.done} of ${b.total}, ${L.fmtDur(b.min)}</span></button>`);
       if (!fold) b.items.forEach((it, i) => {
         const ly = cy + (i - (b.items.length - 1) / 2) * ROW, all = it.done === it.total, o = it.first;
         curve(at(wide ? x.catEdge - 4 : x.catEdge - 2), cy, at(x.leaf), ly, `${c}${all ? ' done' : ''}`, 2);
@@ -265,9 +272,9 @@ const views = {
     const big = [...m.branches].sort((a, b) => b.min - a.min)[0];
     const span = (k, v) => `<button type="button" class="btn" data-act="map-span" data-n="${k}" aria-pressed="${ui.mapSpan === k}">${v}</button>`;
     return `<header class="head"><div><p>${week ? `${L.fmtDate(mon)} to ${L.fmtDate(L.addDays(mon, 6))}` : `${L.DAY_NAMES[L.dow(t)]}, ${L.fmtDate(t)}`}</p><h1>Your life, mapped</h1></div><div class="btns span">${span('day', 'Today')}${span('week', 'This week')}</div></header>
-      ${big ? `<p>Most of your time ${week ? 'this week' : 'today'} goes to <strong>${L.CATS[big.cat]}</strong>, ${L.fmtDur(big.min)}. <span class="hint">A thicker branch means more time. Tap an area to fold it.</span></p>${mapHtml(m, state.settings.name || 'You')}`
+      ${big ? `<p>Most of your time ${week ? 'this week' : 'today'} goes to <strong>${area(big.cat)}</strong>, ${L.fmtDur(big.min)}. <span class="hint">A thicker branch means more time. Tap an area to fold it.</span></p>${mapHtml(m, state.settings.name || 'You')}`
         : `<div class="blank"><h2>Nothing is planned ${week ? 'this week' : 'today'}</h2><p>Add a task on the Today page and it grows a branch here.</p></div>`}
-      ${m.empty.length ? `<section class="block"><h2>Areas with nothing planned</h2><p class="hint">That can be a choice. If one matters to you, add something small.</p><div class="btns">${m.empty.map((c) => `<button type="button" class="btn small area cat-${c}" data-act="map-add" data-id="${c}">${icon('plus')}${L.CATS[c]}</button>`).join('')}</div></section>` : ''}`;
+      <section class="block"><h2>${m.empty.length ? 'Areas with nothing planned' : 'Your areas'}</h2><p class="hint">${m.empty.length ? 'That can be a choice. If one matters to you, add something small.' : 'Every area has something planned.'} You can also make an area for anything you like.</p><div class="btns">${m.empty.map((c) => `<button type="button" class="btn small area cat-${c}" data-act="map-add" data-id="${c}">${icon('plus')}${area(c)}</button>`).join('')}<button type="button" class="btn small" data-act="area-new">Create your own area</button></div></section>`;
   },
 
   calendar() {
@@ -304,7 +311,7 @@ const views = {
     const goals = state.goals.filter((g) => g.week === w);
     const cards = goals.map((g) => {
       const p = L.goalProgress(state, g, t);
-      return `<article class="goal cat-${g.cat}"><header><div><h2>${esc(g.title)}</h2><p>${L.CATS[g.cat]}</p></div><p class="count"><strong>${p.done}</strong> of ${p.target}</p></header>
+      return `<article class="goal cat-${g.cat}"><header><div><h2>${esc(g.title)}</h2><p>${area(g.cat)}</p></div><p class="count"><strong>${p.done}</strong> of ${p.target}</p></header>
         <div class="bar" aria-hidden="true"><i style="width:${Math.min(100, (p.done / p.target) * 100)}%"></i></div>
         <ul class="sessions">${p.sessions.map((o) => `<li class="${o.done ? 'done' : ''}"><button type="button" class="tick" data-act="toggle" data-id="${o.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${L.DAY_NAMES[L.dow(o.date)]} session done">${icon('check')}</button><button type="button" class="link" data-act="edit" data-id="${o.id}" data-date="${o.date}">${L.DAY_NAMES[L.dow(o.date)].slice(0, 3)}${o.start !== null ? ` ${L.fmtTime(o.start)}` : ''}</button></li>`).join('')}</ul>
         ${p.done >= p.target ? '<p class="hint">Goal reached. Well done.</p>' : p.short && w >= cur ? `<p class="hint">${plural(p.short, 'session')} still to be placed on the calendar.</p>` : ''}
@@ -339,20 +346,17 @@ const views = {
 
   wellbeing() {
     const t = today(), s = L.sleepSummary(state, t), { wake, bed } = L.dayShape(state.settings);
-    const top = Math.max(s.target, ...s.nights.map((n) => n.min || 0)) * 1.12;
     const gap = s.avg === null ? null : s.target - s.avg;
     const advice = gap === null ? 'Log a few nights and I can tell you how you are doing.'
       : gap > 45 ? `You are averaging ${L.fmtDur(gap)} under your target. Tonight, try being in bed 30 minutes earlier, by ${L.fmtTime(bed - 30)}.`
         : gap > 15 ? 'You are close to your target. Keep the same bedtime for a few nights in a row.' : 'You are meeting your target. Keep these hours, weekends included.';
-    const chart = `<div class="sleep-chart" role="img" aria-label="Sleep over the last 7 nights. The table below has the numbers."><div class="goal-line" style="bottom:${(s.target / top) * 100}%"></div>
-      ${s.nights.map((n) => `<div class="col" title="${n.min === null ? 'Not logged' : `${L.fmtDate(n.date)}: ${L.fmtDur(n.min)}`}"><i style="height:${n.min === null ? 0 : (n.min / top) * 100}%">${n.min === null ? '' : `<b>${Math.floor(n.min / 60)}h${n.min % 60 ? ` ${n.min % 60}` : ''}</b>`}</i></div>`).join('')}</div>
-      <div class="sleep-x" aria-hidden="true">${s.nights.map((n) => `<span>${n.date === t ? 'Today' : L.DAY_NAMES[L.dow(n.date)].slice(0, 3)}</span>`).join('')}</div><p class="hint"><span class="dash"></span> Your target, ${L.fmtDur(s.target)}</p>`;
+    const chart = weekChart(s.nights, s.target, t, 'Sleep over the last 7 nights. The table below has the numbers.', 'Your target');
     const table = `<details><summary>See as a table</summary><table><thead><tr><th>Woke on</th><th>Asleep</th><th>Awake</th><th>Total</th></tr></thead><tbody>${s.nights.map((n) => `<tr><td>${esc(L.relDay(n.date, t))}</td>${n.min === null ? '<td colspan="3">Not logged</td>' : `<td>${L.fmtTime(n.bed)}</td><td>${L.fmtTime(n.wake)}</td><td>${L.fmtDur(n.min)}</td>`}</tr>`).join('')}</tbody></table></details>`;
     return `<header class="head"><h1>Wellbeing</h1></header><div class="well">
       <section class="block"><div class="sub"><h2>Sleep</h2><button type="button" class="btn small" data-act="log-sleep">${state.sleep[t] ? 'Change last night' : 'Log last night'}</button></div>
         <p>${advice}</p>${chart}${table}
         <p class="hint">Plan for tonight: screens away at ${L.fmtTime(bed - 45)}, in bed at ${L.fmtTime(bed)}, up at ${L.fmtTime(wake)}.</p></section>
-      ${cycleHtml(t)}</div>`;
+      ${screenHtml(t)}${cycleHtml(t)}</div>`;
   },
 
   settings() {
@@ -366,28 +370,57 @@ const views = {
         <label class="check"><input type="checkbox" name="cycleOn"${s.cycleOn ? ' checked' : ''}> Track my menstrual cycle</label>
         <div class="pair"><label>Usual cycle, days <input type="number" name="cycleLen" min="15" max="60" value="${s.cycleLen}" required></label><label>Period lasts, days <input type="number" name="periodLen" min="1" max="12" value="${s.periodLen}" required></label></div>
         <button class="btn primary">Save settings</button></form></section>
+      <section class="block"><h2>Areas of life</h2><p>Rename these, change their colours, remove what you do not need, and add as many of your own as you like.</p>
+        <ul class="areas">${L.areasOf(s).filter((a) => !a.hidden).map((a) => `<li><button type="button" class="cat-${a.id}" data-act="area-edit" data-id="${a.id}" aria-label="Change ${esc(a.name)}"><i></i>${esc(a.name)}</button></li>`).join('')}</ul>
+        <div class="btns"><button type="button" class="btn primary" data-act="area-new">Create an area</button>${s.hiddenAreas.map((c) => `<button type="button" class="btn small" data-act="area-back" data-id="${c}">Bring back ${area(c)}</button>`).join('')}</div></section>
       <section class="block"><h2>Reminders</h2>
-        <p>${s.notify ? ('Notification' in window && Notification.permission === 'granted' ? 'Reminders are on. They arrive while Bevy is open, even if you are looking at another tab.' : 'Reminders are on, but this browser is not allowing pop-ups, so they only show inside Bevy. Allow notifications for this site in your browser settings, then send a test.') : 'Get a message at the start of each task, with buttons for Done and Remind me in 10 minutes.'}</p>
+        <p>${s.notify && native ? 'Reminders are on. Each one has buttons for Done and In 10 minutes.' : s.notify ? ('Notification' in window && Notification.permission === 'granted' && !native ? 'Reminders are on. They arrive while Bevy is open, even if you are looking at another tab.' : 'Reminders are on, but this browser is not allowing pop-ups, so they only show inside Bevy. Allow notifications for this site in your browser settings, then send a test.') : 'Get a message at the start of each task, with buttons for Done and Remind me in 10 minutes.'}</p>
         <div class="btns"><button type="button" class="btn${s.notify ? '' : ' primary'}" data-act="notify">${s.notify ? 'Turn off reminders' : 'Turn on reminders'}</button>${s.notify ? '<button type="button" class="btn" data-act="notify-test">Send a test</button>' : ''}<button type="button" class="btn" data-act="water">Water times</button></div>
-        <h3>When Bevy is closed</h3><p>Browsers stop web apps once they are closed, so let your phone’s calendar do the ringing. Download the file, then add it to your calendar.</p>
+        ${native ? '<p class="hint">Your phone holds the next two weeks of reminders, so they ring even when BEVY is closed. Opening BEVY tops them up.</p>' : `<h3>When Bevy is closed</h3><p>Browsers stop web apps once they are closed, so let your phone’s calendar do the ringing. Download the file, then add it to your calendar.</p>
         <button type="button" class="btn" data-act="ics">Download calendar file</button>
-        <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Bevy and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Bevy calendar and import a fresh file.</li></ul></section>
-      <section class="block"><h2>Your data</h2><p>Everything is stored only in this browser. Nobody else can see it, and clearing browser data erases it, so save a backup every week or so.</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
+        <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Bevy and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Bevy calendar and import a fresh file.</li></ul>`}</section>
+      ${native ? '' : `<section class="block"><h2>BEVY for Android</h2><p>The app works like this website, and its reminders ring even when it is closed.</p><a class="btn primary" href="${APK}">Download the app</a><p class="hint">To bring your plan across, save a backup here and restore it in the app.</p></section>`}
+      <section class="block"><h2>Your data</h2><p>${native ? 'Everything is stored only on this phone. Nobody else can see it, and uninstalling BEVY erases it, so save a backup every week or so.' : 'Everything is stored only in this browser. Nobody else can see it, and clearing browser data erases it, so save a backup every week or so.'}</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
         <div class="btns"><button type="button" class="btn primary" data-act="backup">Save a backup</button><button type="button" class="btn" data-act="restore">Restore a backup</button><button type="button" class="btn danger" data-act="wipe">Erase everything</button></div>
         <input type="file" id="restore-file" accept=".json,application/json" hidden></section></div>`;
   },
 
   welcome() {
-    return `<form class="welcome" data-form="welcome"><div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div><h1>Let’s map your day</h1>
+    return `<form class="welcome" data-form="welcome"><div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div>${!native && /Android/.test(navigator.userAgent) ? `<a class="btn" href="${APK}">Get the Android app</a>` : ''}<h1>Let’s map your day</h1>
       <p>Tell me when your day starts and ends. I will place your routines, and you can change any of them later.</p>
       <div class="fields"><label>What should I call you? <input name="name" maxlength="40" autocomplete="given-name"></label>
       <div class="pair"><label>I wake up at <input type="time" name="wake" value="06:30" required></label><label>I go to bed at <input type="time" name="bed" value="22:30" required></label></div></div>
       <fieldset><legend>Put these on my map</legend>${L.PRESETS.map((p) => `<label class="check"><input type="checkbox" name="preset" value="${p.id}"${p.on ? ' checked' : ''}> ${p.label}</label>`).join('')}</fieldset>
+      <label class="own">Add anything else of your own, one per line <textarea name="own" rows="3" maxlength="2000" placeholder="Practise guitar daily 7pm for 30m&#10;Water the plants every Sunday 8am"></textarea></label>
       <label class="check"><input type="checkbox" name="cycleOn"> Track my menstrual cycle too</label>
-      <p class="hint">Everything you enter stays in this browser. There is no account and nothing is uploaded.</p>
+      <p class="hint">Everything you enter stays ${native ? 'on this phone' : 'in this browser'}. There is no account and nothing is uploaded.</p>
       <button class="btn primary big">Make my map</button></form>`;
   },
 };
+
+/** Seven bars with a dashed line across. Each day: {date, min}, min null when unknown. */
+function weekChart(days, line, t, label, lineLabel) {
+  const top = Math.max(line, ...days.map((d) => d.min || 0)) * 1.12;
+  const short = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}` : ''}`);
+  return `<div class="sleep-chart" role="img" aria-label="${label}"><div class="goal-line" style="bottom:${(line / top) * 100}%"></div>
+    ${days.map((d) => `<div class="col" title="${L.fmtDate(d.date)}: ${d.min === null ? 'not logged' : L.fmtDur(d.min)}"><i style="height:${d.min === null ? 0 : (d.min / top) * 100}%">${d.min === null ? '' : `<b>${short(d.min)}</b>`}</i></div>`).join('')}</div>
+    <div class="sleep-x" aria-hidden="true">${days.map((d) => `<span>${d.date === t ? 'Today' : L.DAY_NAMES[L.dow(d.date)].slice(0, 3)}</span>`).join('')}</div><p class="hint"><span class="dash"></span> ${lineLabel}, ${L.fmtDur(line)}</p>`;
+}
+
+function screenHtml(t) {
+  const s = L.screenSummary(state, t), apps = ui.screenApps, auto = ui.screenAllowed, most = apps[0]?.minutes;
+  const any = s.days.some((d) => d.min !== null);
+  const line = s.min === null ? '' : s.over ? `${L.fmtDur(s.over)} over your limit.` : `${L.fmtDur(s.limit - s.min)} left before your limit.`;
+  return `<section class="block screen"><div class="sub"><h2>Screen time</h2>${auto ? '' : '<button type="button" class="btn small" data-act="log-screen">Log screen time</button>'}</div>
+    ${s.min === null ? '' : `<p class="big-line"><strong>${L.fmtDur(s.min)}</strong> today. ${line}</p>`}
+    ${native && !auto ? '<p>BEVY can read this from your phone. Your phone will open a settings page: find BEVY in the list and switch it on.</p><button type="button" class="btn primary" data-act="screen-allow">Allow screen time</button><p class="hint">Is the switch grey? Open your phone’s Settings, Apps, BEVY, tap the three dots at the top, choose Allow restricted settings, then try again.</p>'
+      : native ? '' : `<p>${any ? '' : 'A website cannot see your screen time, so log it here. '}Your phone shows the number in its settings, under Digital Wellbeing on Android or Screen Time on iPhone.</p>`}
+    ${any ? weekChart(s.days, s.limit, t, `Screen time over the last 7 days: ${s.days.filter((d) => d.min !== null).map((d) => `${L.relDay(d.date, t)} ${L.fmtDur(d.min)}`).join(', ')}`, 'Your limit') : ''}
+    ${s.avg === null ? '' : `<p class="hint">Average of the days before today: ${L.fmtDur(s.avg)}.</p>`}
+    ${apps.length ? `<h3>Most used today</h3><ul class="apps">${apps.map((a) => `<li><span>${esc(a.name)}</span><span>${L.fmtDur(a.minutes)}</span><i style="width:${(a.minutes / most) * 100}%"></i></li>`).join('')}</ul>` : ''}
+    <label class="limit">My daily limit <select id="screen-limit">${[...new Set([30, 60, 90, 120, 150, 180, 240, 300, 360, 480, s.limit])].sort((a, b) => a - b).map((m) => `<option value="${m}"${m === s.limit ? ' selected' : ''}>${L.fmtDur(m)}</option>`).join('')}</select></label>
+    ${auto ? '<p class="hint">App names are read only to show this list. BEVY saves just the daily totals, on this phone.</p>' : ''}</section>`;
+}
 
 const PHASE = {
   period: ['Period', 'Rest more if you need to. Shorter study blocks, warm food and an easy walk are enough.'],
@@ -416,7 +449,9 @@ const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function render() {
   const s = state.settings;
   document.documentElement.dataset.theme = s.theme === 'auto' ? (darkMq.matches ? 'dark' : 'light') : s.theme;
+  native?.SystemBars?.setStyle({ style: document.documentElement.dataset.theme === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {});
   const view = s.ready ? ui.view : 'welcome';
+  $('#area-tints').textContent = s.areas.map((a) => `.cat-${a.id}{--c:var(--${a.tint})}`).join('');
   // Redrawing replaces the elements, so remember what had focus and hand it back.
   const f = document.activeElement;
   const sel = f && $('#main').contains(f) ? (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? ['act', 'id', 'key', 'date', 'n'].filter((k) => f.dataset[k]).map((k) => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : null) : null;
@@ -431,6 +466,7 @@ function route() {
   if (h === 'main') return;
   ui.view = NAV.some(([k]) => k === h) ? h : 'today';
   render(); scrollTo(0, 0);
+  if (ui.view === 'wellbeing') readScreen().catch(console.error);
 }
 
 /* ---------- dialogs ---------- */
@@ -451,9 +487,9 @@ function taskDialog(t, date) {
   const goals = state.goals.filter((g) => g.week >= L.mondayOf(today()) || g.id === t.goalId);
   openDialog(isNew ? 'New task' : 'Edit task', `<form data-form="task" data-id="${t.id}" class="fields">
     <label>What needs doing <input name="title" maxlength="120" value="${esc(t.title)}" required></label>
-    <div class="pair"><label>Kind <select name="cat">${catOptions(t.cat)}</select></label><label>Minutes it takes <input type="number" name="dur" min="1" max="720" value="${t.dur}" required></label></div>
-    <div class="pair"><label>Repeats <select name="repeat">${[['none', 'Just once'], ['daily', 'Every day'], ['weekly', 'On chosen days']].map(([k, v]) => `<option value="${k}"${t.repeat === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
-      <label><span class="date-label">Date</span> <input type="date" name="date" value="${t.date}" required></label></div>
+    ${catField(t.cat)}
+    <div class="pair"><label>Minutes it takes <input type="number" name="dur" min="1" max="720" value="${t.dur}" required></label><label>Repeats <select name="repeat">${[['none', 'Just once'], ['daily', 'Every day'], ['weekly', 'On chosen days']].map(([k, v]) => `<option value="${k}"${t.repeat === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>
+    <label><span class="date-label">Date</span> <input type="date" name="date" value="${t.date}" required></label>
     <div class="only-weekly">${dayToggles('days', t.days.length ? t.days : [L.dow(t.date)])}</div>
     <label class="only-repeat">Last day, if any <input type="date" name="until" value="${t.until || ''}"></label>
     <div class="times"><span>At what time</span><div class="time-list">${shown.map((x, i) => timeRow(x, i)).join('')}</div><button type="button" class="link" data-act="time-add">Add a time</button></div>
@@ -517,17 +553,34 @@ function toTomorrow(o) {
   const time = o.start === null ? undefined : L.findSlot(state, d, o.task.dur, o.start) || L.findSlot(state, d, o.task.dur, 0) || undefined;
   L.moveOccurrence(state, o.id, o.date, o.i, d, time);
 }
-function download(name, text, type) {
+async function download(name, text, type) {
+  if (native) { // a phone app has no downloads bar, so let the person choose where the file goes
+    try {
+      const { uri } = await native.Filesystem.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
+      await native.Share.share({ title: name, files: [uri], dialogTitle: 'Save or send this file' });
+    } catch (e) { console.error(e); }
+    return;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+function areaDialog(a) {
+  const isNew = !a, used = L.areasOf(state.settings).map((x) => x.tint);
+  const tint = a?.tint || L.TINTS.find((t) => !used.includes(t)) || L.TINTS[used.length % L.TINTS.length];
+  openDialog(isNew ? 'Create an area' : 'Change this area', `<form data-form="area" data-id="${a?.id || ''}" class="fields">
+    <label>Name <input name="name" maxlength="30" value="${esc(a?.name)}" placeholder="Garden, Music, Prayer" required></label>
+    <fieldset class="tints"><legend>Colour</legend>${L.TINTS.map((t, i) => `<label><input type="radio" name="tint" value="${t}" aria-label="Colour ${i + 1}"${t === tint ? ' checked' : ''}><span style="--c:var(--${t})"></span></label>`).join('')}</fieldset>
+    <label class="check"><input type="checkbox" name="focus"${a?.focus ? ' checked' : ''}> It needs focus, so count it when checking if my day is too full</label>
+    ${isNew ? '<p class="hint">Tasks that mention this name go here by themselves.</p>' : ''}
+    <div class="btns"><button class="btn primary">${isNew ? 'Create area' : 'Save'}</button>${isNew || a.id === 'personal' ? '' : `<button type="button" class="btn danger" data-act="area-del" data-id="${a.id}">Remove</button>`}</div></form>`);
+}
 const newGoalDialog = () => {
   const w = ui.goalWeek, t = today();
   const from = w > t ? w : t;
   openDialog('New weekly goal', `<form data-form="goal" class="fields"><label>What do you want to finish this week? <input name="title" maxlength="120" placeholder="Finish arrays and strings" required></label>
-    <label>Kind <select name="cat">${catOptions('study')}</select></label>
+    ${catField('study')}
     <div><span class="lab">Work on it on these days</span>${dayToggles('days', [1, 3, 5].filter((d) => L.addDays(w, (d + 6) % 7) >= from))}</div>
     <div class="pair"><label>Start at <input type="time" name="time" value="18:00"></label><label>Minutes each time <input type="number" name="dur" min="5" max="720" value="60" required></label></div>
     <div class="btns"><button class="btn primary">Add goal</button></div></form>`);
@@ -538,6 +591,14 @@ const acts = {
   'map-span'(d) { ui.mapSpan = d.n; render(); },
   'map-fold'(d) { if (!ui.mapFold.delete(d.id)) ui.mapFold.add(d.id); render(); },
   'map-add'(d) { taskDialog(L.newTask({ cat: d.id, date: today() }), today()); },
+  'area-new': () => areaDialog(),
+  'area-edit'(d) { areaDialog(L.areasOf(state.settings).find((a) => a.id === d.id)); },
+  'area-back'(d) { commit(() => { state.settings.hiddenAreas = state.settings.hiddenAreas.filter((x) => x !== d.id); }); },
+  'area-del'(d) {
+    const own = !L.CATS[d.id], n = state.tasks.filter((t) => t.cat === d.id).length;
+    commit(() => L.removeArea(state, d.id), own && n ? `Removed. ${plural(n, 'task')} moved to ${L.areaName(state.settings, 'personal')}.` : n ? 'Removed from your choices. Its tasks are still on your map.' : 'Removed.');
+    dlg.close();
+  },
   earlier() { ui.showEarlier = !ui.showEarlier; render(); },
   toggle(d) {
     const t = findTask(d.id); if (!t) return;
@@ -623,6 +684,13 @@ const acts = {
       <fieldset class="seg"><legend>How do you feel?</legend>${[['1', 'Tired'], ['2', 'Okay'], ['3', 'Rested']].map(([k, v]) => `<label><input type="radio" name="q" value="${k}"${+k === n.q ? ' checked' : ''}><span>${v}</span></label>`).join('')}</fieldset>
       <div class="btns"><button class="btn primary">Save</button></div></form>`);
   },
+  'log-screen'() {
+    const t = today(), m = state.screen[t] || 0;
+    openDialog('Log screen time', `<form data-form="screen" class="fields"><label>Day <input type="date" name="d" max="${t}" value="${t}" required></label>
+      <div class="pair"><label>Hours <input type="number" name="h" min="0" max="24" value="${Math.floor(m / 60)}" required></label><label>Minutes <input type="number" name="m" min="0" max="59" value="${m % 60}" required></label></div>
+      <div class="btns"><button class="btn primary">Save</button></div></form>`);
+  },
+  'screen-allow'() { native.ScreenTime.openSettings().catch(() => toast('This phone does not offer that setting. You can log screen time yourself.', null, '', 8000)); },
   'cycle-on'() { commit(() => { state.settings.cycleOn = true; }); },
   'period-del'(d) { commit(() => { state.periods = state.periods.filter((x) => x !== d.date); }, 'Date removed.'); },
   'open-review'() {
@@ -643,11 +711,13 @@ const acts = {
     const s = state.settings;
     if (s.notify) { commit(() => { s.notify = false; }, 'Reminders are off.', false); return; }
     let how = 'unsupported';
-    if ('Notification' in window) { try { how = await Notification.requestPermission(); } catch (e) { console.error(e); } }
+    if (native) how = (await native.LocalNotifications.requestPermissions()).display;
+    else if ('Notification' in window) { try { how = await Notification.requestPermission(); } catch (e) { console.error(e); } }
     // Even without permission, Bevy can still show reminders on its own page.
     commit(() => { state.settings.notify = true; state.settings.notifyAsked = true; });
     if (how === 'granted') { toast('Reminders are on.'); popup('Reminders are on', 'This is how Bevy will nudge you.', 'bevy-test'); }
     else if (how === 'unsupported') toast('This browser only allows reminders inside Bevy. On iPhone, add Bevy to your Home Screen and turn them on there.', null, '', 9000);
+    else if (native) toast('Notifications are off for BEVY. Allow them in your phone’s Settings, Apps, BEVY.', null, '', 9000);
     else toast('Your browser is blocking pop-up reminders, so they will only show inside Bevy. You can allow them in the browser’s site settings.', null, '', 9000);
   },
   'notify-no'() { commit(() => { state.settings.notifyAsked = true; }, 'Fine. You can turn them on in Settings.', false); },
@@ -664,7 +734,7 @@ const acts = {
     const t = today();
     commit(() => { state.settings.lastBackup = t; });
     download(`bevy-backup-${t}.json`, JSON.stringify(state, null, 1), 'application/json');
-    toast('Backup saved to your downloads.');
+    if (!native) toast('Backup saved to your downloads.');
   },
   restore: () => $('#restore-file').click(),
   wipe() { openDialog('Erase everything?', '<p>This removes every task, goal and wellbeing note from this browser. Without a backup it cannot be brought back.</p><div class="btns"><button type="button" class="btn danger" data-act="wipe-yes">Erase everything</button><button type="button" class="btn" data-act="close">Keep my data</button></div>'); },
@@ -699,6 +769,7 @@ const forms = {
     if (repeat === 'weekly' && !days.length) { toast('Choose at least one day.'); return; }
     const until = repeat !== 'none' && fd.get('until') ? fd.get('until') : null;
     if (until && until < date) { toast('The last day is before the start.'); return; }
+    if (fd.get('cat') === '+new' && !fd.get('newArea').trim()) { toast('Give the new area a name.'); return; }
     const rows = $$('input[name=time]', f).filter((x) => x.value);
     commit(() => {
       // Times can be removed or added; carry each tick over to its time's new position.
@@ -708,13 +779,25 @@ const forms = {
       const remap = (o) => Object.fromEntries(Object.entries(o).flatMap(([k, v]) => { const [d, i] = k.split('#'); return i in map ? [[`${d}#${map[i]}`, v]] : []; }));
       const dateMoved = repeat === 'none' && t.date !== date;
       Object.assign(t, {
-        title, cat: fd.get('cat'), dur: Math.min(720, Math.max(1, Math.round(+fd.get('dur')) || 30)), repeat, days: repeat === 'weekly' ? days : [], until,
+        title, cat: pickCat(fd), dur: Math.min(720, Math.max(1, Math.round(+fd.get('dur')) || 30)), repeat, days: repeat === 'weekly' ? days : [], until,
         done: dateMoved ? {} : remap(t.done), moved: repeat === 'none' ? {} : remap(t.moved),
         date, times: rows.map((x) => x.value), star: fd.has('star'), remind: fd.has('remind'), note: fd.get('note').trim(), goalId: fd.get('goalId') || null,
       });
       if (t.repeat === 'none') t.skip = {};
       if (!state.tasks.includes(t)) state.tasks.push(t);
     }, 'Saved.');
+    dlg.close();
+  },
+  area(f, fd) {
+    const name = fd.get('name').trim(); if (!name) return;
+    const s = state.settings, id = f.dataset.id, x = { name, tint: fd.get('tint'), focus: fd.has('focus') };
+    const same = L.findArea(s, name);
+    if (same && same.id !== id && !(same.hidden && !id)) { toast(`You already have an area called ${same.name}.`); return; }
+    commit(() => {
+      if (!id) { L.addArea(s, x); return; }
+      const a = s.areas.find((y) => y.id === id);
+      if (a) Object.assign(a, x); else s.areas.push({ id, ...x });
+    }, id ? 'Saved.' : `${name} is ready. Add a task to see it on your map.`);
     dlg.close();
   },
   times(f, fd) {
@@ -732,8 +815,9 @@ const forms = {
     const w = ui.goalWeek, days = fd.getAll('days').map((d) => L.addDays(w, (+d + 6) % 7)).sort();
     if (!days.length) { toast('Choose at least one day to work on it.'); return; }
     if (w >= L.mondayOf(today()) && days.some((d) => d < today())) { toast('Some of those days are already over. Choose days from today on.'); return; }
-    const g = { id: L.uid(), title, cat: fd.get('cat'), week: w, target: days.length };
+    if (fd.get('cat') === '+new' && !fd.get('newArea').trim()) { toast('Give the new area a name.'); return; }
     commit(() => {
+      const g = { id: L.uid(), title, cat: pickCat(fd), week: w, target: days.length };
       state.goals.push(g);
       days.forEach((date) => state.tasks.push(L.newTask({ title, cat: g.cat, goalId: g.id, date, dur: +fd.get('dur'), times: fd.get('time') ? [fd.get('time')] : [] })));
     }, `Goal added with ${plural(days.length, 'session')} on your calendar.`);
@@ -743,6 +827,12 @@ const forms = {
     if (fd.get('bed') === fd.get('wake')) { toast('Those two times are the same.'); return; }
     commit(() => { state.sleep[today()] = { bed: fd.get('bed'), wake: fd.get('wake'), q: +fd.get('q') }; });
     toast(`${L.fmtDur(L.sleepMinutes(state.sleep[today()]))} logged.`); dlg.close();
+  },
+  screen(f, fd) {
+    const d = fd.get('d'), m = +fd.get('h') * 60 + +fd.get('m');
+    if (d > today()) { toast('Choose today or an earlier day.'); return; }
+    if (m > 1440) { toast('A day only has 24 hours.'); return; }
+    commit(() => { state.screen[d] = m; }, `${L.fmtDur(m)} logged.`); dlg.close();
   },
   review(f, fd) {
     commit(() => {
@@ -768,6 +858,10 @@ const forms = {
     commit(() => {
       Object.assign(state.settings, { name: fd.get('name').trim(), wake: fd.get('wake'), bed: fd.get('bed'), cycleOn: fd.has('cycleOn'), ready: true });
       state.tasks = L.buildRoutines(fd.getAll('preset'), state.settings, today());
+      for (const line of fd.get('own').split('\n').map((x) => x.trim().slice(0, 160)).filter(Boolean)) {
+        const { dateGiven, ...rest } = L.parseQuick(line, state.settings);
+        state.tasks.push(L.newTask(rest));
+      }
       // Joining mid-day should not start with a list of failures.
       const c = L.clock(state.settings);
       L.occurrences(state, c.date).forEach((o) => { if (o.n === 1 && o.end <= c.min) o.task.skip[c.date] = true; });
@@ -801,10 +895,15 @@ document.addEventListener('input', (e) => {
   const v = e.target.value.trim();
   if (!v) { $('#qa-preview').textContent = ''; return; }
   const p = quickParse(e.target.form, v);
-  $('#qa-preview').textContent = `${p.title}: ${L.describeWhen(p, today())}, ${L.fmtDur(p.dur)}, ${L.CATS[p.cat]}`;
+  $('#qa-preview').textContent = `${p.title}: ${L.describeWhen(p, today())}, ${L.fmtDur(p.dur)}, ${L.areaName(state.settings, p.cat)}`;
 });
 document.addEventListener('change', async (e) => {
   if (e.target.name === 'repeat') syncTaskForm();
+  if (e.target.name === 'cat') {
+    const box = $('.new-area', e.target.closest('.area-pick')), on = e.target.value === '+new';
+    box.hidden = !on; $('input', box).required = on; if (on) $('input', box).focus();
+  }
+  if (e.target.id === 'screen-limit') commit(() => { state.settings.screenLimit = +e.target.value; }, 'Limit saved.');
   if (e.target.id === 'restore-file' && e.target.files[0]) {
     try {
       const next = L.normalize(JSON.parse(await e.target.files[0].text()));
@@ -822,6 +921,13 @@ wideMq.addEventListener('change', render);
 let last = L.clock(state.settings);
 /** Show a system notification. False if the browser will not allow it. */
 async function popup(title, body, tag, data) {
+  if (native) {
+    try {
+      if ((await native.LocalNotifications.checkPermissions()).display !== 'granted') return false;
+      await native.LocalNotifications.schedule({ notifications: [alarm({ title, body, ...data }, SNOOZE + 1)] });
+      return true;
+    } catch (e) { console.error(e); return false; }
+  }
   if (!('Notification' in window) || Notification.permission !== 'granted') return false;
   const opt = { body, tag, icon: 'icons/icon-192.png' };
   try {
@@ -831,17 +937,58 @@ async function popup(title, body, tag, data) {
     return true;
   } catch (e) { console.error(e); return false; }
 }
+/* On Android the phone itself holds the alarms, so they ring when BEVY is closed. */
+const SNOOZE = 2e9; // ids from here up are one-off nudges, below are the plan
+const alarm = (x, id) => ({ id, title: x.title, body: x.body, channelId: 'reminders', ...(x.at ? { schedule: { at: x.at, allowWhileIdle: true } } : {}), // no time means show it now
+  ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : {}) });
+const alarmId = (x) => { let h = 7; for (const c of `${x.id}${x.key}${+x.at}${x.title}`) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0; return h % (SNOOZE - 1) + 1; };
+let alarmTimer, alarmWork = Promise.resolve();
+function queueAlarms() {
+  if (!native) return;
+  clearTimeout(alarmTimer);
+  alarmTimer = setTimeout(() => { alarmWork = alarmWork.then(syncAlarms).catch(console.error); }, 300);
+}
+async function syncAlarms() {
+  const LN = native.LocalNotifications;
+  const want = new Map(state.settings.notify ? L.upcoming(state).map((x) => [alarmId(x), x]) : []);
+  const have = (await LN.getPending()).notifications.map((n) => n.id).filter((id) => id < SNOOZE);
+  const stale = have.filter((id) => !want.has(id));
+  if (stale.length) await LN.cancel({ notifications: stale.map((id) => ({ id })) });
+  have.forEach((id) => want.delete(id));
+  if (want.size) await LN.schedule({ notifications: [...want].map(([id, x]) => alarm(x, id)) });
+}
+/** Ask the phone for its screen time. It only answers if the person switched that on. */
+async function readScreen() {
+  if (!native?.ScreenTime || !state.settings.ready) return;
+  const r = await native.ScreenTime.read(), was = JSON.stringify([ui.screenAllowed, ui.screenApps]);
+  ui.screenAllowed = r.allowed; ui.screenApps = r.apps || [];
+  const changed = r.allowed && L.mergeScreen(state, r.days, today());
+  if (changed) save();
+  if ((changed || was !== JSON.stringify([ui.screenAllowed, ui.screenApps])) && !dlg.open && ['today', 'wellbeing'].includes(ui.view) && !document.activeElement?.matches?.('#main input, #main select')) render();
+}
+async function startNative() {
+  const { LocalNotifications: LN, App } = native;
+  readScreen().catch(console.error);
+  App.addListener('backButton', () => { if (dlg.open) dlg.close(); else if (ui.view !== 'today') location.hash = 'today'; else App.exitApp(); });
+  LN.addListener('localNotificationActionPerformed', (e) => {
+    const x = e.notification.extra || {};
+    if (e.actionId === 'done' || e.actionId === 'snooze') reminderAct({ act: e.actionId, ...x });
+  });
+  await LN.createChannel({ id: 'reminders', name: 'Reminders', description: 'When a task or habit is due', importance: 4, visibility: 1, vibration: true });
+  await LN.registerActionTypes({ types: [{ id: 'task', actions: [{ id: 'done', title: 'Done' }, { id: 'snooze', title: 'In 10 minutes' }] }] });
+  queueAlarms();
+}
 let snoozed = [];
 function remind(o) {
   const body = o.quick ? `It is ${L.fmtTime(o.start)}.` : `${L.fmtTime(o.start)} to ${L.fmtTime(o.end)}`;
-  popup(o.task.title, body, `${o.id}${o.key}`, { id: o.id, key: o.key });
+  if (!native) popup(o.task.title, body, `${o.id}${o.key}`, { id: o.id, key: o.key }); // the phone rings by itself
   if (!document.hidden) toast(`${o.task.title}. ${body}`, () => reminderAct({ act: 'done', id: o.id, key: o.key }), 'Done', 30000);
 }
 function reminderAct({ act, id, key }) {
   const o = typeof key === 'string' && /^\d{4}-\d{2}-\d{2}#\d+$/.test(key) ? occOf(id, key) : null;
   if (!o) return;
   if (act === 'done') { if (!o.done) commit(() => { o.task.done[key] = true; }, `${o.task.title}: done.`); }
-  else if (act === 'snooze') { snoozed.push({ at: Date.now() + 6e5, id, key }); toast(`I will remind you about “${o.task.title}” in 10 minutes.`); }
+  else if (act === 'snooze') { if (native) native.LocalNotifications.schedule({ notifications: [alarm({ id, key, title: o.task.title, body: 'Here is your second nudge.', at: new Date(Date.now() + 6e5) }, SNOOZE + 2 + (Date.now() % 1e6))] }).catch(console.error); else snoozed.push({ at: Date.now() + 6e5, id, key }); toast(`I will remind you about “${o.task.title}” in 10 minutes.`); }
 }
 function reminders(a, b) {
   if (!state.settings.notify) return;
@@ -851,6 +998,7 @@ function reminders(a, b) {
   due.forEach(remind);
 }
 function tick() {
+  if (native && !document.hidden && L.clock(state.settings).date !== last.date) queueAlarms();
   const now = L.clock(state.settings);
   if (now.min === last.min && now.date === last.date) return;
   const before = last;
@@ -861,7 +1009,7 @@ function tick() {
   reminders(before, now);
 }
 setInterval(tick, 5000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); readScreen().catch(console.error); } });
 
 route();
 { // Opened from a reminder's button while the app was closed
@@ -869,4 +1017,5 @@ route();
   if (q.has('act')) { reminderAct({ act: q.get('act'), id: q.get('id'), key: q.get('key') }); history.replaceState(null, '', location.pathname + location.hash); }
 }
 navigator.serviceWorker?.addEventListener('message', (e) => reminderAct(e.data || {}));
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
+if (native) startNative().catch(console.error);
+else if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

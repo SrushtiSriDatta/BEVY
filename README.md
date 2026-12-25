@@ -4,7 +4,7 @@
 
 **The tiny mentor that lives in your phone.** 🌱
 
-📱 Android app coming soon · [🌐 Open in browser](https://srushtisridatta.github.io/BEVY/)
+[📱 Get the Android app](https://github.com/SrushtiSriDatta/BEVY/releases/latest/download/BEVY.apk) · [🌐 Open in browser](https://srushtisridatta.github.io/BEVY/)
 
 </div>
 

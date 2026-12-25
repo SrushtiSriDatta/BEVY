@@ -1,0 +1,96 @@
+name: Android app
+on:
+  push:
+    branches: [main, android-app]
+    paths: ['js/**', 'css/**', 'icons/**', 'index.html', 'android-app/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21, cache: gradle, cache-dependency-path: 'android-app/android/**/*.gradle' }
+      - run: node --test tests/*.test.mjs
+      - run: npm ci && npm run sync
+        working-directory: android-app
+      - name: Build
+        working-directory: android-app/android
+        env: { BEVY_BUILD: '${{ github.run_number }}' }
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          # Download servers sometimes say "too many requests". Wait and ask again, up to 4 times.
+          for wait in 30 60 120; do
+            if timeout 300 ./gradlew :app:dependencies buildEnvironment --console=plain > fetch.log 2>&1; then break; fi
+            grep -q "429\|Could not GET\|timed out" fetch.log || break
+            echo "Download refused, trying again in $wait seconds"; sleep $wait
+          done
+          ./gradlew assembleDebug assembleRelease --console=plain 2>&1 | tee build.log || {
+            m=$(grep -nE "What went wrong|error:|FAILED|Caused by|> " build.log | tail -25 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}'); echo "::error title=Build::$m"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with: { name: debug, path: android-app/android/app/build/outputs/apk/debug/app-debug.apk }
+      - uses: actions/upload-artifact@v7
+        with: { name: unsigned, path: android-app/android/app/build/outputs/apk/release/app-release-unsigned.apk }
+  phone-test:
+    needs: build
+    # On the practice branch a failed test is reported but does not mark the whole run as failed.
+    # On main it does, and nothing is released.
+    continue-on-error: ${{ github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { name: debug }
+      - name: Allow hardware speed-up for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 16
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: adb install -r app-debug.apk && node android-app/e2e/phone.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: screenshots, path: shots, if-no-files-found: ignore }
+  release:
+    needs: phone-test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: unsigned }
+      - name: Sign and publish
+        env:
+          SIGNING: ${{ secrets.BEVY_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 1.0.${{ github.run_number }}
+        run: |
+          if [ -z "$SIGNING" ]; then echo "::warning title=Release::Add the BEVY_SIGNING_KEY secret to publish the app"; exit 0; fi
+          export PASS="${SIGNING%%:*}"
+          printf %s "${SIGNING#*:}" | base64 -d > "$RUNNER_TEMP/bevy.p12"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "$BT/zipalign" -p -f 4 app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/bevy.p12" --ks-type pkcs12 --ks-key-alias bevy --ks-pass env:PASS --out BEVY.apk aligned.apk
+          rm "$RUNNER_TEMP/bevy.p12"
+          "$BT/apksigner" verify --print-certs BEVY.apk
+          gh release create "v$VERSION" BEVY.apk --target "$GITHUB_SHA" --title "BEVY $VERSION" --notes "Download **BEVY.apk** on your Android phone (Android 8 or newer) and open it to install. Installing over an older version keeps your data."

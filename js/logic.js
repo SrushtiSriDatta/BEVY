@@ -14,6 +14,33 @@ export const CATS = {
 };
 // Categories that use up focus. Meals and health habits do not count as load.
 const LOAD_CATS = new Set(['home', 'grocery', 'work', 'study', 'skill', 'job', 'potd']);
+export const TINTS = ['indigo', 'mint', 'red', 'brown', ...Object.keys(CATS)]; // colour names from the stylesheet
+/** Every area of life: the ten that come with Bevy, as the person renamed them, then their own. */
+export function areasOf(settings) {
+  const saved = settings.areas || [], hidden = settings.hiddenAreas || [];
+  const base = Object.keys(CATS).map((id) => ({ id, name: CATS[id], tint: id, focus: LOAD_CATS.has(id), ...saved.find((a) => a.id === id), own: false, hidden: hidden.includes(id) }));
+  return [...base, ...saved.filter((a) => !CATS[a.id]).map((a) => ({ ...a, own: true, hidden: false }))];
+}
+export const areaName = (settings, id) => settings.areas?.find((a) => a.id === id)?.name || CATS[id] || CATS.personal;
+const plain = (s) => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+export const findArea = (settings, name) => areasOf(settings).find((a) => a.name.trim().toLowerCase() === name.trim().toLowerCase());
+/** Add an area, or bring back the one that already has this name. Returns its id. */
+export function addArea(settings, { name, tint, focus = false }) {
+  const same = findArea(settings, name);
+  if (same) { settings.hiddenAreas = settings.hiddenAreas.filter((x) => x !== same.id); return same.id; }
+  const used = areasOf(settings).filter((a) => !a.hidden).map((a) => a.tint);
+  const count = (t) => used.filter((x) => x === t).length;
+  const a = { id: `a${uid()}`, name: name.trim(), tint: tint || [...TINTS].sort((x, y) => count(x) - count(y))[0], focus };
+  settings.areas.push(a);
+  return a.id;
+}
+/** Take an area away. Its tasks and goals stay, under Personal. */
+export function removeArea(state, id) {
+  const s = state.settings;
+  if (CATS[id]) { if (id !== 'personal' && !s.hiddenAreas.includes(id)) s.hiddenAreas.push(id); return; }
+  s.areas = s.areas.filter((a) => a.id !== id);
+  for (const x of [...state.tasks, ...state.goals]) if (x.cat === id) x.cat = 'personal';
+}
 export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const QUICK_MIN = 10; // tasks this short are habits: no clashes, no "missed" nagging
@@ -89,7 +116,7 @@ export function occursOn(t, date) {
 }
 
 export function occurrences(state, date) {
-  const out = [];
+  const out = [], focus = new Set(areasOf(state.settings).filter((a) => a.focus).map((a) => a.id));
   for (const t of state.tasks) {
     if (!occursOn(t, date)) continue;
     const slots = t.times.length ? t.times : [null];
@@ -100,6 +127,7 @@ export function occurrences(state, date) {
       out.push({
         task: t, id: t.id, key, date, i, n: slots.length, time, start,
         end: start === null ? null : start + t.dur, done: !!t.done[key], quick: t.dur <= QUICK_MIN,
+        load: focus.has(t.cat) && t.dur > QUICK_MIN,
       });
     });
   }
@@ -177,7 +205,11 @@ const KEYWORDS = [
   ['skill', /\b(learn|practi[cs]e|course|tutorial|skill|guitar)\b/i],
   ['work', /\b(work|meeting|client|report|office|standup|email|presentation)\b/i],
 ];
-export const guessCat = (title) => (KEYWORDS.find(([, re]) => re.test(title)) || ['personal'])[0];
+export function guessCat(title, settings = {}) {
+  // A name the person chose themselves says more than our word list.
+  const own = (settings.areas || []).find((a) => a.name !== CATS[a.id] && new RegExp(`(?<![\\p{L}\\p{N}])${a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(title));
+  return own ? own.id : (KEYWORDS.find(([, re]) => re.test(title)) || ['personal'])[0];
+}
 
 const DAY_RE = 'sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?';
 const FULL_DAY_RE = 'sunday|monday|tuesday|wednesday|thursday|friday|saturday';
@@ -265,16 +297,16 @@ export function parseQuick(input, settings, now = new Date()) {
   t.times.sort((a, b) => dayMin(a, settings) - dayMin(b, settings));
 
   let title = s.replace(/\s+/g, ' ').replace(/^[\s,.-]+|[\s,.-]+$/g, '').replace(/\s+(at|on|for|by|and)$/i, '').trim();
-  const catM = title.match(/#(\w+)/);
+  const catM = title.match(/#([\p{L}\p{M}\p{N}_-]+)/u);
   let cat = null;
   if (catM) {
-    const w = catM[1].toLowerCase();
-    cat = Object.keys(CATS).find((k) => k === w || CATS[k].toLowerCase().replace(/\s/g, '') === w) || null;
+    const w = plain(catM[1]);
+    cat = areasOf(settings).find((a) => a.id === w || plain(a.name) === w)?.id || null;
     if (cat) title = title.replace(catM[0], '').replace(/\s+/g, ' ').trim();
   }
   title = title || input.trim();
   t.title = title[0] ? title[0].toUpperCase() + title.slice(1) : '';
-  t.cat = cat || guessCat(title);
+  t.cat = cat || guessCat(title, settings);
   if (t.dur === null) t.dur = /\bwater\b/i.test(title) ? 5 : 30;
   t.dateGiven = !!t.date;
   if (!t.date) {
@@ -315,6 +347,20 @@ export function setTimes(t, times, today) {
     if (n >= 0) done[`${d}#${n}`] = v;
   }
   t.times = times; t.done = done; t.moved = {};
+}
+/** The next reminders to hand to the phone, soonest first. Phones cap how many alarms an app may hold. */
+export function upcoming(state, now = new Date(), days = 14, max = 300) {
+  const start = clock(state.settings, now), out = [];
+  for (let k = 0; k < days; k++) {
+    const date = addDays(start.date, k);
+    for (const o of occurrences(state, date)) {
+      if (o.start === null || o.done || !o.task.remind) continue;
+      const at = fromIso(date); at.setHours(0, o.start, 0, 0);
+      if (at <= now) continue;
+      out.push({ id: o.id, key: o.key, at, title: o.task.title, body: o.quick ? `It is ${fmtTime(o.start)}.` : `${fmtTime(o.start)} to ${fmtTime(o.end)}` });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at).slice(0, max);
 }
 /** Occurrences that have just come due between two clock readings. Nothing older than 10 minutes. */
 export function dueBetween(state, a, b) {
@@ -363,7 +409,7 @@ export function goalProgress(state, goal, today) {
    Everything planned on the given dates, grouped by area of life. Sessions of one
    goal and repeats of one task are a single item with a done/total count. */
 export function lifeMap(state, dates) {
-  const areas = Object.fromEntries(Object.keys(CATS).map((cat) => [cat, new Map()]));
+  const all = areasOf(state.settings), areas = Object.fromEntries(all.map((a) => [a.id, new Map()]));
   for (const date of dates) {
     for (const o of occurrences(state, date)) {
       const goal = o.task.goalId && state.goals.find((g) => g.id === o.task.goalId);
@@ -376,10 +422,10 @@ export function lifeMap(state, dates) {
   }
   const sum = (xs, f) => xs.reduce((a, x) => a + x[f], 0);
   const branches = [], empty = [];
-  for (const [cat, m] of Object.entries(areas)) {
-    const items = [...m.values()];
+  for (const { id: cat, hidden } of all) {
+    const items = [...areas[cat].values()];
     if (items.length) branches.push({ cat, items, done: sum(items, 'done'), total: sum(items, 'total'), min: sum(items, 'min') });
-    else empty.push(cat);
+    else if (!hidden) empty.push(cat);
   }
   return { branches, empty, done: sum(branches, 'done'), total: sum(branches, 'total'), min: sum(branches, 'min') };
 }
@@ -397,6 +443,26 @@ export function sleepSummary(state, today) {
   const logged = nights.filter((n) => n.min !== null);
   const avg = logged.length ? logged.reduce((a, n) => a + n.min, 0) / logged.length : null;
   return { nights, avg, logged: logged.length, target: sleepTarget(state.settings) };
+}
+
+/* ---------- screen time ---------- */
+export function screenSummary(state, today) {
+  const days = [];
+  for (let k = 6; k >= 0; k--) { const date = addDays(today, -k); days.push({ date, min: state.screen[date] ?? null }); }
+  const past = days.slice(0, 6).filter((d) => d.min !== null); // today is not over yet
+  const avg = past.length ? past.reduce((a, d) => a + d.min, 0) / past.length : null;
+  const min = state.screen[today] ?? null, limit = state.settings.screenLimit;
+  return { days, avg, limit, min, over: min === null ? 0 : Math.max(0, min - limit) };
+}
+/** Take in what the phone measured. Phones forget old days, so an earlier day never shrinks. True if anything changed. */
+export function mergeScreen(state, days, today) {
+  let changed = false;
+  for (const { date, minutes } of days) {
+    const old = state.screen[date], m = Math.min(1440, Math.max(0, Math.round(minutes)));
+    const next = date < today && old !== undefined ? Math.max(old, m) : m;
+    if (next !== old) { state.screen[date] = next; changed = true; }
+  }
+  return changed;
 }
 
 /* ---------- menstrual cycle ---------- */
@@ -441,7 +507,7 @@ export function capacity(state, date) {
   if (c && c.day <= 2) { min *= 0.75; why.push('your period just started'); }
   return { min: Math.round(min), why };
 }
-export const isLoad = (o) => LOAD_CATS.has(o.task.cat) && !o.quick;
+export const isLoad = (o) => o.load;
 export const loadOf = (occs) => occs.filter(isLoad).reduce((a, o) => a + o.task.dur, 0);
 
 export function dayStatus(state, now = new Date()) {
@@ -514,6 +580,15 @@ export function mentor(state, now = new Date()) {
       id: 'clash', tone: 'alert',
       text: `“${a.task.title}” and “${b.task.title}” overlap at ${fmtTime(b.start)}.`,
       actions: slot ? [{ label: `Move “${loose.task.title}” to ${fmtTime(slot)}`, act: 'retime', id: loose.id, key: loose.key, time: slot }] : [],
+    });
+  }
+
+  const scr = screenSummary(state, date);
+  if (scr.over >= 5) {
+    msgs.push({
+      id: 'screen', tone: 'calm',
+      text: `${fmtDur(scr.min)} of screen time today, ${fmtDur(scr.over)} over your limit. ${st.next && st.next.start - min >= 15 ? `Try leaving the phone in another room until ${fmtTime(st.next.start)}.` : 'Try leaving the phone in another room for your next task.'}`,
+      actions: [],
     });
   }
 
@@ -612,7 +687,7 @@ export function buildIcs(state, now = new Date()) {
   const dt = (date, time) => `${addDays(date, shift(time)).replace(/-/g, '')}T${time.replace(':', '')}00`;
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Bevy//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Bevy'];
   const event = (id, t, date, time, extra = []) => L.push('BEGIN:VEVENT', `UID:${id}@bevy`, `DTSTAMP:${stamp}`,
-    `DTSTART:${dt(date, time)}`, `DURATION:PT${t.dur}M`, `SUMMARY:${icsEsc(t.title)}`, `CATEGORIES:${icsEsc(CATS[t.cat] || 'Personal')}`,
+    `DTSTART:${dt(date, time)}`, `DURATION:PT${t.dur}M`, `SUMMARY:${icsEsc(t.title)}`, `CATEGORIES:${icsEsc(areaName(state.settings, t.cat))}`,
     ...(t.note ? [`DESCRIPTION:${icsEsc(t.note)}`] : []), ...extra,
     ...(t.remind ? ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(t.title)}`, 'TRIGGER:PT0M', 'END:VALARM'] : []), 'END:VEVENT');
   let count = 0;
@@ -641,8 +716,8 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null };
-export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS }, tasks: [], goals: [], groceries: [], sleep: {}, periods: [], reviews: {} });
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180 };
+export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], goals: [], groceries: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
 export function normalize(raw) {
@@ -657,27 +732,35 @@ export function normalize(raw) {
   const occKey = (k) => isD(k.slice(0, 10)) && /^#\d+$/.test(k.slice(10));
   const s = obj(raw.settings), D = DEFAULT_SETTINGS;
   const list = (x) => (Array.isArray(x) ? x.filter((y) => y && typeof y === 'object') : []);
+  const areas = [];
+  for (const a of list(s.areas)) {
+    const id = idOk(a.id), name = str(a.name, 30).trim();
+    if (name && !areas.some((x) => x.id === id)) areas.push({ id, name, tint: TINTS.includes(a.tint) ? a.tint : 'personal', focus: !!a.focus });
+  }
+  const known = new Set([...Object.keys(CATS), ...areas.map((a) => a.id)]), catOk = (c) => (known.has(c) ? c : 'personal');
   const wake = isT(s.wake) ? s.wake : D.wake, bed = isT(s.bed) && s.bed !== wake ? s.bed : D.bed;
   return {
     v: 1,
     settings: {
       name: str(s.name, 40), wake, bed,
-      focusHours: num(s.focusHours, 1, 16, 8), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
+      focusHours: num(s.focusHours, 1, 16, 8), screenLimit: num(s.screenLimit, 30, 960, 180), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
       theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
+      areas, hiddenAreas: Object.keys(CATS).filter((c) => c !== 'personal' && Array.isArray(s.hiddenAreas) && s.hiddenAreas.includes(c)),
     },
     tasks: list(raw.tasks).filter((t) => isD(t.date) && t.title).map((t) => {
       const days = (Array.isArray(t.days) ? t.days : []).filter((d) => Number.isInteger(d) && d >= 0 && d < 7);
       return {
-        id: idOk(t.id), title: str(t.title, 120), cat: CATS[t.cat] ? t.cat : 'personal', date: t.date,
+        id: idOk(t.id), title: str(t.title, 120), cat: catOk(t.cat), date: t.date,
         times: (Array.isArray(t.times) ? t.times : []).filter(isT).slice(0, 24), dur: num(t.dur, 1, 720, 30),
         repeat: t.repeat === 'daily' || (t.repeat === 'weekly' && days.length) ? t.repeat : 'none', days,
         until: isD(t.until) ? t.until : null, goalId: t.goalId ? idOk(t.goalId) : null, star: !!t.star, remind: t.remind !== false, note: str(t.note, 1000),
         done: keep(t.done, occKey, Boolean), skip: keep(t.skip, isD, Boolean), moved: keep(t.moved, occKey, isT),
       };
     }),
-    goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: CATS[g.cat] ? g.cat : 'personal', week: g.week, target: num(g.target, 1, 50, 1) })),
+    goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: catOk(g.cat), week: g.week, target: num(g.target, 1, 50, 1) })),
     groceries: list(raw.groceries).filter((g) => g.name).map((g) => ({ id: idOk(g.id), name: str(g.name, 80), done: !!g.done })),
     sleep: Object.fromEntries(Object.entries(obj(raw.sleep)).filter(([k, v]) => isD(k) && v && isT(v.bed) && isT(v.wake)).map(([k, v]) => [k, { bed: v.bed, wake: v.wake, q: num(v.q, 1, 3, 2) }])),
+    screen: Object.fromEntries(Object.entries(obj(raw.screen)).filter(([k, v]) => isD(k) && Number.isFinite(v)).map(([k, v]) => [k, num(v, 0, 1440, 0)])),
     periods: [...new Set((Array.isArray(raw.periods) ? raw.periods : []).filter(isD))].sort(),
     reviews: Object.fromEntries(Object.entries(obj(raw.reviews)).filter(([k, v]) => isD(k) && v).map(([k, v]) => [k, { mood: num(v.mood, 1, 4, 3), win: str(v.win, 300) }])),
   };

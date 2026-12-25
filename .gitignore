@@ -1,3 +1,8 @@
 .claude/
 bevy-backup-*.json
 *.ics
+node_modules/
+android-app/www/
+*.p12
+*.jks
+*.apk
