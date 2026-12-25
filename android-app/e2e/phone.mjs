@@ -12,6 +12,10 @@ setTimeout(() => { note('error', 'Took longer than 12 minutes'); process.exit(1)
 const shot = (n) => writeFileSync(`shots/${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7, timeout: 40e3 }));
 const assert = (ok, msg) => { if (!ok) throw new Error(msg); console.log('ok:', msg); };
 
+// A failed check is remembered, and the rest still run, so one run shows everything that is wrong
+const failed = [];
+const check = (ok, msg) => { if (ok) console.log('ok:', msg); else { failed.push(msg); note('error', `Not working: ${msg}`); } };
+
 async function attach() {
   for (let i = 0; i < 40; i++) {
     await wait(1000);
@@ -43,6 +47,7 @@ try {
   adb('shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS');
   adb('shell', 'pm', 'grant', APP, 'android.permission.POST_NOTIFICATIONS');
   start();
+  const opened = Date.now();
   let js = await attach();
   await wait(3000); shot('1-welcome');
   assert(await js("return Capacitor.isNativePlatform() && !!document.querySelector('form.welcome')"), 'opens as a native app on the welcome screen');
@@ -66,20 +71,21 @@ try {
   note('notice', label);
 
   const area = await js("location.hash='settings';await new Promise(r=>setTimeout(r,500));document.querySelector('[data-act=area-new]').click();const f=document.querySelector('#dlg form');f.elements.name.value='Garden';f.requestSubmit();return JSON.parse(localStorage['bevy.v1']).settings.areas.map(a=>a.name).join()");
-  assert(area === 'Garden', 'a person can add their own area');
+  check(area === 'Garden', 'a person can add their own area');
 
   // Screen time: first without the person's permission, then with it
-  assert((await js("return JSON.stringify(await Capacitor.Plugins.ScreenTime.read())")) === '{"allowed":false}', 'screen time is private until it is allowed');
+  check((await js("return JSON.stringify(await Capacitor.Plugins.ScreenTime.read())")) === '{"allowed":false}', 'screen time is private until it is allowed');
   adb('shell', 'appops', 'set', APP, 'android:get_usage_stats', 'allow');
+  await wait(Math.max(0, opened + 100e3 - Date.now())); // long enough on screen to count as a minute or two
   const used = await js("return JSON.stringify(await Capacitor.Plugins.ScreenTime.read())");
   note('notice', `Screen time: ${used}`);
-  assert(JSON.parse(used).apps.some((a) => a.name === 'BEVY' && a.minutes >= 1 && a.minutes < 12), 'screen time counts the minutes BEVY was open');
+  check(JSON.parse(used).apps?.some((a) => a.name === 'BEVY' && a.minutes >= 1 && a.minutes < 12), 'screen time counts the minutes BEVY was open');
   await js("location.hash='today';await new Promise(r=>setTimeout(r,300));location.hash='wellbeing';await new Promise(r=>setTimeout(r,1500));document.querySelector('.screen').scrollIntoView()");
-  assert(await js("return !!document.querySelector('.apps li')"), 'the most used apps are listed'); shot('2-screen-time');
+  check(await js("return !!document.querySelector('.apps li')"), 'the most used apps are listed'); shot('2-screen-time');
 
   for (const v of ['map', 'calendar', 'wellbeing', 'settings']) { await js(`location.hash='${v}'`); await wait(700); shot(`3-${v}`); }
   adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); await wait(800);
-  assert(await js("return location.hash==='#today'"), 'back button returns to Today');
+  check(await js("return location.hash==='#today'"), 'back button returns to Today');
 
   // Closed: the process is gone, as when Android clears it from memory
   adb('shell', 'input', 'keyevent', 'KEYCODE_HOME'); await wait(1500);
@@ -95,6 +101,7 @@ try {
 
   start(); js = await attach(); await wait(1500);
   assert(await js("return JSON.parse(localStorage['bevy.v1']).tasks.some(t=>t.title==='Call grandma')"), 'the plan is still there after reopening');
+  if (failed.length) throw new Error(`${failed.length} checks failed`);
   note('notice', 'All phone checks passed');
 } catch (e) {
   try { shot('failed'); } catch { /* no screen */ }
