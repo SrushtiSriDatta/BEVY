@@ -27,15 +27,6 @@ I also look after weekly goals, groceries, sleep, your cycle, and a **visual map
 No account. No ads. No tracking. What you tell me stays on your device.
 <br><sub>Cycle dates are only estimates, not medical advice or birth control.</sub>
 
-### Peek inside 🔧
-
-Plain HTML, CSS and JavaScript, wrapped for Android with Capacitor.
-
-```
-python -m http.server 8123    # run me
-node --test                   # test me
-```
-
 <div align="center">
 
 Made with 💛 by [Srushti](https://github.com/SrushtiSriDatta)
