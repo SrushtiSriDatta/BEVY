@@ -888,7 +888,7 @@ async function popup(title, body, tag, data) {
   if (native) {
     try {
       if ((await native.LocalNotifications.checkPermissions()).display !== 'granted') return false;
-      await native.LocalNotifications.schedule({ notifications: [alarm({ title, body, at: new Date(Date.now() + 1000), ...data }, SNOOZE + 1)] });
+      await native.LocalNotifications.schedule({ notifications: [alarm({ title, body, ...data }, SNOOZE + 1)] });
       return true;
     } catch (e) { console.error(e); return false; }
   }
@@ -903,7 +903,8 @@ async function popup(title, body, tag, data) {
 }
 /* On Android the phone itself holds the alarms, so they ring when BEVY is closed. */
 const SNOOZE = 2e9; // ids from here up are one-off nudges, below are the plan
-const alarm = (x, id) => ({ id, title: x.title, body: x.body, channelId: 'reminders', schedule: { at: x.at, allowWhileIdle: true }, ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : {}) });
+const alarm = (x, id) => ({ id, title: x.title, body: x.body, channelId: 'reminders', ...(x.at ? { schedule: { at: x.at, allowWhileIdle: true } } : {}), // no time means show it now
+  ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : {}) });
 const alarmId = (x) => { let h = 7; for (const c of `${x.id}${x.key}${+x.at}${x.title}`) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0; return h % (SNOOZE - 1) + 1; };
 let alarmTimer, alarmWork = Promise.resolve();
 function queueAlarms() {

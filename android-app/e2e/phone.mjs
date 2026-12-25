@@ -45,8 +45,10 @@ try {
   await js("const f=document.querySelector('form.welcome');f.elements.name.value='Asha';f.requestSubmit()");
   await wait(500);
   await js("document.querySelector('.ask [data-act=notify]').click()");
-  await wait(4000); shot('2-today');
-  assert(shade().includes('Reminders are on'), 'turning reminders on shows a notification');
+  let shown = false;
+  for (let i = 0; i < 15 && !shown; i++) { await wait(2000); shown = shade().includes('Reminders are on'); }
+  shot('2-today');
+  assert(shown, 'turning reminders on shows a notification');
 
   // A task two minutes ahead, typed the way a person would type it
   const label = await js(`const d=new Date(Date.now()+13e4),t=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
@@ -56,6 +58,9 @@ try {
   const { total, mine } = JSON.parse(label);
   assert(mine === 1 && total > 50, `alarms handed to the phone (${total})`);
   assert(/exact|window=0/i.test(adb('shell', 'dumpsys', 'alarm').split(APP).slice(1).join(' ')), 'alarms are registered with the system');
+
+  const area = await js("location.hash='settings';await new Promise(r=>setTimeout(r,500));document.querySelector('[data-act=area-new]').click();const f=document.querySelector('#dlg form');f.elements.name.value='Garden';f.requestSubmit();return JSON.parse(localStorage['bevy.v1']).settings.areas.map(a=>a.name).join()");
+  assert(area === 'Garden', 'a person can add their own area');
 
   for (const v of ['map', 'calendar', 'wellbeing', 'settings']) { await js(`location.hash='${v}'`); await wait(700); shot(`3-${v}`); }
   adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); await wait(800);
