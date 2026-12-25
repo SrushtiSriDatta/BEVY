@@ -5,10 +5,11 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 
 const APP = 'io.github.srushtisridatta.bevy';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 5e7 });
+const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 5e7, timeout: 40e3 });
 const note = (kind, msg) => console.log(`::${kind} title=Phone test::${String(msg).replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`);
 mkdirSync('shots', { recursive: true });
-const shot = (n) => writeFileSync(`shots/${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7 }));
+setTimeout(() => { note('error', 'Took longer than 9 minutes'); process.exit(1); }, 9 * 60e3).unref();
+const shot = (n) => writeFileSync(`shots/${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7, timeout: 40e3 }));
 const assert = (ok, msg) => { if (!ok) throw new Error(msg); console.log('ok:', msg); };
 
 async function attach() {
@@ -78,5 +79,6 @@ try {
   try { shot('failed'); } catch { /* no screen */ }
   let log = ''; try { log = adb('logcat', '-d', '-t', '4000').split('\n').filter((l) => /AndroidRuntime|Capacitor|chromium|LocalNotif/.test(l)).slice(-25).join('\n'); } catch { /* none */ }
   note('error', `${e.message}\n${log}`);
-  process.exitCode = 1;
+  process.exit(1);
 }
+process.exit(0); // the connection to the app would otherwise keep this script alive
