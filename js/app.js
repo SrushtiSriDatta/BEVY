@@ -42,6 +42,7 @@ const findTask = (id) => state.tasks.find((t) => t.id === id);
 
 /* ---------- small pieces ---------- */
 const PATHS = {
+  logo: '<path d="M7 7v13h6.5a4 4 0 0 0 0-8H7M10 4h2.5a4 4 0 0 1 0 8"/><circle class="sun" cx="7" cy="4" r="2.2"/>',
   today: '<path d="M6 21V14h12V7H9V3"/><circle cx="6" cy="21" r="1.6"/><circle cx="9" cy="3.4" r="1.6"/>',
   map: '<circle cx="12" cy="12" r="3"/><circle cx="4.5" cy="5" r="1.8"/><circle cx="19.5" cy="5" r="1.8"/><circle cx="4.5" cy="19" r="1.8"/><circle cx="19.5" cy="19" r="1.8"/><path d="M9.8 9.8L6 6.4M14.2 9.8L18 6.4M9.8 14.2L6 17.6M14.2 14.2l3.8 3.4"/>',
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 2.8V7M16 2.8V7"/>',
@@ -378,7 +379,7 @@ const views = {
   },
 
   welcome() {
-    return `<form class="welcome" data-form="welcome"><p class="brand">${icon('today')} Bevy</p><p class="tag"><b>Be</b> a better <b>v</b>ersion of <b>y</b>ourself</p><h1>Let’s map your day</h1>
+    return `<form class="welcome" data-form="welcome"><p class="brand">${icon('logo')} Bevy</p><p class="tag"><b>Be</b> a better <b>v</b>ersion of <b>y</b>ourself</p><h1>Let’s map your day</h1>
       <p>Tell me when your day starts and ends. I will place your routines, and you can change any of them later.</p>
       <div class="fields"><label>What should I call you? <input name="name" maxlength="40" autocomplete="given-name"></label>
       <div class="pair"><label>I wake up at <input type="time" name="wake" value="06:30" required></label><label>I go to bed at <input type="time" name="bed" value="22:30" required></label></div></div>
@@ -421,7 +422,7 @@ function render() {
   const f = document.activeElement;
   const sel = f && $('#main').contains(f) ? (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? ['act', 'id', 'key', 'date', 'n'].filter((k) => f.dataset[k]).map((k) => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : null) : null;
   document.body.classList.toggle('no-nav', !s.ready);
-  $('#nav').innerHTML = s.ready ? `<p class="brand">${icon('today')} Bevy</p>${NAV.map(([k, v]) => `<a href="#${k}"${k === view ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
+  $('#nav').innerHTML = s.ready ? `<p class="brand">${icon('logo')} Bevy</p>${NAV.map(([k, v]) => `<a href="#${k}"${k === view ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
   $('#main').innerHTML = `${s.ready ? `<a class="gear" href="#settings" aria-label="Settings"${view === 'settings' ? ' aria-current="page"' : ''}>${icon('settings')}</a>` : ''}${views[view]()}`;
   document.title = view === 'today' || view === 'welcome' ? 'Bevy' : `${NAV.find(([k]) => k === view)[1]} | Bevy`;
   if (sel) $('#main').querySelector(sel)?.focus({ preventScroll: true });
