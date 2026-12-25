@@ -1,6 +1,6 @@
 {
-  "name": "Daymap",
-  "short_name": "Daymap",
+  "name": "Bevy",
+  "short_name": "Bevy",
   "description": "Your day, mapped: tasks, goals, routines, sleep and cycle.",
   "id": "./",
   "start_url": "./",

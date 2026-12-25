@@ -1,4 +1,6 @@
-# Daymap
+# Bevy
+
+**BE** a better **V**ersion of **Y**ourself.
 
 A private day planner that works like a mentor. It puts your tasks, routines, weekly goals, groceries, sleep and cycle on one map of the day and tells you what to do now.
 
@@ -7,7 +9,8 @@ A private day planner that works like a mentor. It puts your tasks, routines, we
 - **Visual map:** every area of your life as a branch, for today or the whole week, with progress and time spent
 - **Calendar, weekly goals, routine streaks, grocery list, sleep log, and optional cycle tracking**
 - **Installable and works offline**
-- **Phone reminders** through a calendar file you import into Google Calendar or Apple Calendar
+- **Reminders** while the app is open, with Done and Remind me in 10 minutes, at times you choose
+- **Phone reminders when it is closed** through a calendar file you import into Google Calendar or Apple Calendar
 
 ## Privacy
 

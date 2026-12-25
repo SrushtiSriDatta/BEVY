@@ -1,1 +1,1 @@
-{ "name": "daymap", "private": true, "type": "module", "scripts": { "test": "node --test" } }
+{ "name": "bevy", "private": true, "type": "module", "scripts": { "test": "node --test" } }

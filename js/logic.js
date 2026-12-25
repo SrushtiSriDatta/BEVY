@@ -78,7 +78,7 @@ export const dayMin = (time, settings) => {
    done and moved are keyed "YYYY-MM-DD#index" where index points into times. */
 export const newTask = (x) => ({
   id: uid(), title: '', cat: 'personal', date: null, times: [], dur: 30, repeat: 'none', days: [],
-  until: null, goalId: null, star: false, note: '', done: {}, skip: {}, moved: {}, ...x,
+  until: null, goalId: null, star: false, remind: true, note: '', done: {}, skip: {}, moved: {}, ...x,
 });
 
 export function occursOn(t, date) {
@@ -294,6 +294,32 @@ export function describeWhen(t, today) {
     : t.times.length > 3 ? `${t.times.length} times, ${fmtTime(t.times[0])} to ${fmtTime(t.times.at(-1))}`
       : t.times.map(fmtTime).join(', ');
   return `${when}, ${at}`;
+}
+
+/* ---------- reminders ---------- */
+/** Clock times from `from` to `to`, `step` minutes apart. `to` may be after midnight. At most 24. */
+export function spread(from, to, step) {
+  const a = toMin(from); let b = toMin(to);
+  if (b < a) b += 1440;
+  const out = [];
+  for (let m = a; m <= b && out.length < 24; m += Math.max(15, step)) out.push(toTime(m));
+  return out;
+}
+/** Give a task new times. Ticks already made today stay with their time; earlier days are left alone. */
+export function setTimes(t, times, today) {
+  const old = t.times, done = {};
+  for (const [k, v] of Object.entries(t.done)) {
+    const [d, i] = k.split('#');
+    if (d !== today) { done[k] = v; continue; }
+    const n = times.indexOf(t.moved[k] || old[i]);
+    if (n >= 0) done[`${d}#${n}`] = v;
+  }
+  t.times = times; t.done = done; t.moved = {};
+}
+/** Occurrences that have just come due between two clock readings. Nothing older than 10 minutes. */
+export function dueBetween(state, a, b) {
+  return occurrences(state, b.date).filter((o) => o.start !== null && !o.done && o.task.remind
+    && o.start > (a.date === b.date ? a.min : -1) && o.start <= b.min && o.start > b.min - 10);
 }
 
 /* ---------- streaks ---------- */
@@ -584,11 +610,11 @@ export function buildIcs(state, now = new Date()) {
   const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
   const shift = (time) => (toMin(time) < roll ? 1 : 0); // after-midnight times fall on the next calendar date
   const dt = (date, time) => `${addDays(date, shift(time)).replace(/-/g, '')}T${time.replace(':', '')}00`;
-  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Daymap//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Daymap'];
-  const event = (id, t, date, time, extra = []) => L.push('BEGIN:VEVENT', `UID:${id}@daymap`, `DTSTAMP:${stamp}`,
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Bevy//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Bevy'];
+  const event = (id, t, date, time, extra = []) => L.push('BEGIN:VEVENT', `UID:${id}@bevy`, `DTSTAMP:${stamp}`,
     `DTSTART:${dt(date, time)}`, `DURATION:PT${t.dur}M`, `SUMMARY:${icsEsc(t.title)}`, `CATEGORIES:${icsEsc(CATS[t.cat] || 'Personal')}`,
     ...(t.note ? [`DESCRIPTION:${icsEsc(t.note)}`] : []), ...extra,
-    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(t.title)}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT');
+    ...(t.remind ? ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(t.title)}`, 'TRIGGER:PT0M', 'END:VALARM'] : []), 'END:VEVENT');
   let count = 0;
   for (const t of state.tasks) {
     t.times.forEach((time, i) => {
@@ -615,13 +641,13 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, ready: false, lastBackup: null };
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null };
 export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS }, tasks: [], goals: [], groceries: [], sleep: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
 export function normalize(raw) {
   const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.tasks) || !raw.settings) throw new Error('This file is not a Daymap backup.');
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.tasks) || !raw.settings) throw new Error('This file is not a Bevy backup.');
   const isT = (x) => typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x);
   const isD = (x) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && iso(fromIso(x)) === x;
   const num = (x, lo, hi, d) => (Number.isFinite(+x) && x !== null && x !== '' ? Math.min(hi, Math.max(lo, Math.round(+x))) : d);
@@ -637,7 +663,7 @@ export function normalize(raw) {
     settings: {
       name: str(s.name, 40), wake, bed,
       focusHours: num(s.focusHours, 1, 16, 8), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
-      theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
+      theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
     },
     tasks: list(raw.tasks).filter((t) => isD(t.date) && t.title).map((t) => {
       const days = (Array.isArray(t.days) ? t.days : []).filter((d) => Number.isInteger(d) && d >= 0 && d < 7);
@@ -645,7 +671,7 @@ export function normalize(raw) {
         id: idOk(t.id), title: str(t.title, 120), cat: CATS[t.cat] ? t.cat : 'personal', date: t.date,
         times: (Array.isArray(t.times) ? t.times : []).filter(isT).slice(0, 24), dur: num(t.dur, 1, 720, 30),
         repeat: t.repeat === 'daily' || (t.repeat === 'weekly' && days.length) ? t.repeat : 'none', days,
-        until: isD(t.until) ? t.until : null, goalId: t.goalId ? idOk(t.goalId) : null, star: !!t.star, note: str(t.note, 1000),
+        until: isD(t.until) ? t.until : null, goalId: t.goalId ? idOk(t.goalId) : null, star: !!t.star, remind: t.remind !== false, note: str(t.note, 1000),
         done: keep(t.done, occKey, Boolean), skip: keep(t.skip, isD, Boolean), moved: keep(t.moved, occKey, isT),
       };
     }),

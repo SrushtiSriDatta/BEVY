@@ -1,6 +1,7 @@
 import * as L from './logic.js';
 
-const KEY = 'daymap.v1';
+const KEY = 'bevy.v1';
+const OLD_KEY = 'daymap.v1'; // the app's first name
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,7 +11,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function load() {
   let raw = null;
   try {
-    raw = localStorage.getItem(KEY);
+    raw = localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY);
     if (raw) return L.normalize(JSON.parse(raw));
   } catch (e) {
     console.error(e);
@@ -48,6 +49,7 @@ const PATHS = {
   groceries: '<path d="M3.5 9.5h17l-1.8 10.5H5.3zM8 9.5l3-6M16 9.5l-3-6"/>',
   wellbeing: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
   settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21.5h4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -57,15 +59,15 @@ const catOptions = (sel) => Object.entries(L.CATS).map(([k, v]) => `<option valu
 const dayToggles = (name, sel = []) => `<div class="days">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label><input type="checkbox" name="${name}" value="${d}"${sel.includes(d) ? ' checked' : ''}><span>${L.DAY_NAMES[d].slice(0, 3)}</span></label>`).join('')}</div>`;
 
 let toastTimer;
-function toast(msg, undo) {
+function toast(msg, undo, label = 'Undo', ms = undo ? 7000 : 4000) {
   const el = $('#toast');
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ''}`;
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button type="button">${label}</button>` : ''}`;
   // A modal dialog covers the page, so the message has to live inside it to be seen.
   (($('#dlg').open && $('#dlg')) || document.body).append(el);
   el.classList.add('show');
   if (undo) $('button', el).onclick = () => { el.classList.remove('show'); undo(); };
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), undo ? 7000 : 4000);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
 /* ---------- timeline ---------- */
@@ -243,11 +245,12 @@ const views = {
       const mine = habits.filter((o) => o.task === t);
       const next = mine.find((o) => !o.done && o.start >= st.min - 15);
       return `<li class="cat-${t.cat}"><div><strong>${esc(t.title)}</strong><span>${mine.filter((o) => o.done).length} of ${mine.length}${next ? `, next at ${L.fmtTime(next.start)}` : ''}</span></div>
-      <div class="pips">${mine.map((o) => `<button type="button" data-act="toggle" data-id="${t.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(t.title)} at ${L.fmtTime(o.start)}"></button>`).join('')}</div></li>`;
+      <div class="pips">${mine.map((o) => `<button type="button" data-act="toggle" data-id="${t.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(t.title)} at ${L.fmtTime(o.start)}"></button>`).join('')}</div><button type="button" class="link" data-act="times" data-id="${t.id}">Choose my times</button></li>`;
     }).join('');
     const left = state.groceries.filter((g) => !g.done);
     return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
       <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
+      ${!state.settings.notify && !state.settings.notifyAsked ? `<section class="ask">${icon('bell')}<p><strong>Want a nudge when it is time?</strong> Bevy can remind you to drink water, study and more.</p><div class="btns"><button type="button" class="btn primary small" data-act="notify">Turn on reminders</button><button type="button" class="link" data-act="notify-no">Not now</button></div></section>` : ''}
       ${ribbon(st)}
       ${quickForm()}
       <div class="cols"><div class="side">${nowCard(st)}${mentorHtml()}
@@ -364,17 +367,18 @@ const views = {
         <div class="pair"><label>Usual cycle, days <input type="number" name="cycleLen" min="15" max="60" value="${s.cycleLen}" required></label><label>Period lasts, days <input type="number" name="periodLen" min="1" max="12" value="${s.periodLen}" required></label></div>
         <button class="btn primary">Save settings</button></form></section>
       <section class="block"><h2>Reminders</h2>
-        <p>Your phone’s own calendar is the reliable way to get alerts when Daymap is closed. Download the file, then add it to your calendar.</p>
-        <button type="button" class="btn primary" data-act="ics">Download calendar file</button>
-        <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Daymap and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Daymap calendar and import a fresh file.</li></ul>
-        <button type="button" class="btn" data-act="notify">${s.notify ? 'Turn off alerts in this browser' : 'Also alert me while Daymap is open'}</button></section>
+        <p>${s.notify ? ('Notification' in window && Notification.permission === 'granted' ? 'Reminders are on. They arrive while Bevy is open, even if you are looking at another tab.' : 'Reminders are on, but this browser is not allowing pop-ups, so they only show inside Bevy. Allow notifications for this site in your browser settings, then send a test.') : 'Get a message at the start of each task, with buttons for Done and Remind me in 10 minutes.'}</p>
+        <div class="btns"><button type="button" class="btn${s.notify ? '' : ' primary'}" data-act="notify">${s.notify ? 'Turn off reminders' : 'Turn on reminders'}</button>${s.notify ? '<button type="button" class="btn" data-act="notify-test">Send a test</button>' : ''}<button type="button" class="btn" data-act="water">Water times</button></div>
+        <h3>When Bevy is closed</h3><p>Browsers stop web apps once they are closed, so let your phone’s calendar do the ringing. Download the file, then add it to your calendar.</p>
+        <button type="button" class="btn" data-act="ics">Download calendar file</button>
+        <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Bevy and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Bevy calendar and import a fresh file.</li></ul></section>
       <section class="block"><h2>Your data</h2><p>Everything is stored only in this browser. Nobody else can see it, and clearing browser data erases it, so save a backup every week or so.</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
         <div class="btns"><button type="button" class="btn primary" data-act="backup">Save a backup</button><button type="button" class="btn" data-act="restore">Restore a backup</button><button type="button" class="btn danger" data-act="wipe">Erase everything</button></div>
         <input type="file" id="restore-file" accept=".json,application/json" hidden></section></div>`;
   },
 
   welcome() {
-    return `<form class="welcome" data-form="welcome"><p class="brand">${icon('today')} Daymap</p><h1>Let’s map your day</h1>
+    return `<form class="welcome" data-form="welcome"><p class="brand">${icon('today')} Bevy</p><p class="tag"><b>Be</b> a better <b>v</b>ersion of <b>y</b>ourself</p><h1>Let’s map your day</h1>
       <p>Tell me when your day starts and ends. I will place your routines, and you can change any of them later.</p>
       <div class="fields"><label>What should I call you? <input name="name" maxlength="40" autocomplete="given-name"></label>
       <div class="pair"><label>I wake up at <input type="time" name="wake" value="06:30" required></label><label>I go to bed at <input type="time" name="bed" value="22:30" required></label></div></div>
@@ -393,7 +397,7 @@ const PHASE = {
   late: ['Later than estimated', 'Stress, travel, illness and poor sleep can all shift a cycle. If it stays away or worries you, talk to a doctor.'],
 };
 function cycleHtml(t) {
-  if (!state.settings.cycleOn) return '<section class="block"><h2>Cycle</h2><p>Log when your period starts and Daymap estimates the next one and lightens those days.</p><button type="button" class="btn small" data-act="cycle-on">Turn on cycle tracking</button></section>';
+  if (!state.settings.cycleOn) return '<section class="block"><h2>Cycle</h2><p>Log when your period starts and Bevy estimates the next one and lightens those days.</p><button type="button" class="btn small" data-act="cycle-on">Turn on cycle tracking</button></section>';
   const c = L.cycleInfo(state, t);
   const past = [...state.periods].sort().reverse().slice(0, 6);
   return `<section class="block"><div class="sub"><h2>Cycle</h2></div>
@@ -417,9 +421,9 @@ function render() {
   const f = document.activeElement;
   const sel = f && $('#main').contains(f) ? (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? ['act', 'id', 'key', 'date', 'n'].filter((k) => f.dataset[k]).map((k) => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : null) : null;
   document.body.classList.toggle('no-nav', !s.ready);
-  $('#nav').innerHTML = s.ready ? `<p class="brand">${icon('today')} Daymap</p>${NAV.map(([k, v]) => `<a href="#${k}"${k === view ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
+  $('#nav').innerHTML = s.ready ? `<p class="brand">${icon('today')} Bevy</p>${NAV.map(([k, v]) => `<a href="#${k}"${k === view ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
   $('#main').innerHTML = `${s.ready ? `<a class="gear" href="#settings" aria-label="Settings"${view === 'settings' ? ' aria-current="page"' : ''}>${icon('settings')}</a>` : ''}${views[view]()}`;
-  document.title = view === 'today' || view === 'welcome' ? 'Daymap' : `${NAV.find(([k]) => k === view)[1]} | Daymap`;
+  document.title = view === 'today' || view === 'welcome' ? 'Bevy' : `${NAV.find(([k]) => k === view)[1]} | Bevy`;
   if (sel) $('#main').querySelector(sel)?.focus({ preventScroll: true });
 }
 function route() {
@@ -454,6 +458,7 @@ function taskDialog(t, date) {
     <label class="only-repeat">Last day, if any <input type="date" name="until" value="${t.until || ''}"></label>
     <div class="times"><span>At what time</span><div class="time-list">${shown.map((x, i) => timeRow(x, i)).join('')}</div><button type="button" class="link" data-act="time-add">Add a time</button></div>
     ${goals.length ? `<label>Counts toward <select name="goalId"><option value="">No goal</option>${goals.map((g) => `<option value="${g.id}"${g.id === t.goalId ? ' selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>` : ''}
+    <label class="check"><input type="checkbox" name="remind"${t.remind ? ' checked' : ''}> Remind me at these times</label>
     <label class="check"><input type="checkbox" name="star"${t.star ? ' checked' : ''}> This is the most important one</label>
     <label>Notes <textarea name="note" rows="2" maxlength="1000">${esc(t.note)}</textarea></label>
     <div class="btns"><button class="btn primary">Save</button>
@@ -470,6 +475,28 @@ function syncTaskForm() {
   $('.only-weekly', f).hidden = r !== 'weekly';
   $('.only-repeat', f).hidden = r === 'none';
   $('.date-label', f).textContent = r === 'none' ? 'Date' : 'Starts';
+}
+
+/** Pick when a through-the-day habit such as water happens. */
+function timesDialog(t) {
+  const isNew = !findTask(t.id), T = t.times;
+  const gap = T.length > 1 ? (L.toMin(T[1]) - L.toMin(T[0]) + 1440) % 1440 : 120;
+  const steps = [[30, '30 minutes'], [60, 'hour'], [90, '1½ hours'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours']];
+  if (!steps.some(([k]) => k === gap)) steps.unshift([gap, L.fmtDur(gap)]);
+  openDialog(`${t.title}: my times`, `<form data-form="times" data-id="${t.id}" class="fields">
+    <div class="pair"><label>First one at <input type="time" name="from" value="${T[0] || state.settings.wake}" required></label><label>Last one by <input type="time" name="to" value="${T.at(-1) || '20:00'}" required></label></div>
+    <label>Every <select name="step">${steps.map(([k, v]) => `<option value="${k}"${k === gap ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+    <p class="times-out" aria-live="polite"></p>
+    <label class="check"><input type="checkbox" name="remind"${t.remind ? ' checked' : ''}> Remind me each time</label>
+    <div class="btns"><button class="btn primary">Save times</button>${isNew ? '' : `<button type="button" class="link" data-act="edit" data-id="${t.id}" data-date="${today()}">Set each time by hand</button>`}</div></form>`);
+  draft = isNew ? t : null;
+  showTimes();
+}
+const readTimes = (f) => (f.elements.from.value && f.elements.to.value ? L.spread(f.elements.from.value, f.elements.to.value, +f.elements.step.value) : []);
+function showTimes() {
+  const f = $('form[data-form=times]', dlg); if (!f) return;
+  const x = readTimes(f);
+  $('.times-out', f).textContent = x.length ? `${plural(x.length, 'time')} a day: ${x.map(L.fmtTime).join(', ')}` : '';
 }
 
 function overdueDialog() {
@@ -610,24 +637,39 @@ const acts = {
   ics() {
     const { text, count } = L.buildIcs(state);
     if (!count) { toast('Nothing with a set time to export yet.'); return; }
-    download('daymap.ics', text, 'text/calendar'); toast(`${plural(count, 'reminder')} in the file. Now add it to your calendar.`);
+    download('bevy.ics', text, 'text/calendar'); toast(`${plural(count, 'reminder')} in the file. Now add it to your calendar.`);
   },
   async notify() {
-    if (state.settings.notify) { commit(() => { state.settings.notify = false; }, 'Alerts are off.', false); return; }
-    if (!('Notification' in window)) { toast('This browser cannot show alerts. Use the calendar file.'); return; }
-    if (await Notification.requestPermission() !== 'granted') { toast('Alerts are blocked in your browser settings. The calendar file still works.'); return; }
-    commit(() => { state.settings.notify = true; }, 'You will get alerts while Daymap is open.', false);
+    const s = state.settings;
+    if (s.notify) { commit(() => { s.notify = false; }, 'Reminders are off.', false); return; }
+    let how = 'unsupported';
+    if ('Notification' in window) { try { how = await Notification.requestPermission(); } catch (e) { console.error(e); } }
+    // Even without permission, Bevy can still show reminders on its own page.
+    commit(() => { state.settings.notify = true; state.settings.notifyAsked = true; });
+    if (how === 'granted') { toast('Reminders are on.'); popup('Reminders are on', 'This is how Bevy will nudge you.', 'bevy-test'); }
+    else if (how === 'unsupported') toast('This browser only allows reminders inside Bevy. On iPhone, add Bevy to your Home Screen and turn them on there.', null, '', 9000);
+    else toast('Your browser is blocking pop-up reminders, so they will only show inside Bevy. You can allow them in the browser’s site settings.', null, '', 9000);
+  },
+  'notify-no'() { commit(() => { state.settings.notifyAsked = true; }, 'Fine. You can turn them on in Settings.', false); },
+  async 'notify-test'() {
+    const ok = await popup('Drink water', 'This is a test reminder.', 'bevy-test');
+    toast(ok ? 'Test sent. If nothing appeared, check that your device allows notifications from this browser.' : 'This is a test. Pop-ups are blocked, so reminders show here.', null, '', 8000);
+  },
+  times(d) { const t = findTask(d.id); if (t) timesDialog(t); },
+  water() {
+    const t = state.tasks.find((x) => x.repeat !== 'none' && /\bwater\b/i.test(x.title));
+    timesDialog(t || L.newTask({ title: 'Drink water', cat: 'health', dur: 5, date: today(), repeat: 'daily', times: L.spread(state.settings.wake, '20:00', 120) }));
   },
   backup() {
     const t = today();
     commit(() => { state.settings.lastBackup = t; });
-    download(`daymap-backup-${t}.json`, JSON.stringify(state, null, 1), 'application/json');
+    download(`bevy-backup-${t}.json`, JSON.stringify(state, null, 1), 'application/json');
     toast('Backup saved to your downloads.');
   },
   restore: () => $('#restore-file').click(),
   wipe() { openDialog('Erase everything?', '<p>This removes every task, goal and wellbeing note from this browser. Without a backup it cannot be brought back.</p><div class="btns"><button type="button" class="btn danger" data-act="wipe-yes">Erase everything</button><button type="button" class="btn" data-act="close">Keep my data</button></div>'); },
   'wipe-yes'() {
-    try { localStorage.removeItem(KEY); localStorage.removeItem(`${KEY}.damaged`); } catch { /* storage is off */ }
+    try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); localStorage.removeItem(`${KEY}.damaged`); } catch { /* storage is off */ }
     state = L.emptyState(); dlg.close(); location.hash = 'today'; render();
   },
 };
@@ -668,11 +710,21 @@ const forms = {
       Object.assign(t, {
         title, cat: fd.get('cat'), dur: Math.min(720, Math.max(1, Math.round(+fd.get('dur')) || 30)), repeat, days: repeat === 'weekly' ? days : [], until,
         done: dateMoved ? {} : remap(t.done), moved: repeat === 'none' ? {} : remap(t.moved),
-        date, times: rows.map((x) => x.value), star: fd.has('star'), note: fd.get('note').trim(), goalId: fd.get('goalId') || null,
+        date, times: rows.map((x) => x.value), star: fd.has('star'), remind: fd.has('remind'), note: fd.get('note').trim(), goalId: fd.get('goalId') || null,
       });
       if (t.repeat === 'none') t.skip = {};
       if (!state.tasks.includes(t)) state.tasks.push(t);
     }, 'Saved.');
+    dlg.close();
+  },
+  times(f, fd) {
+    const t = findTask(f.dataset.id) || draft, x = readTimes(f);
+    if (!t || !x.length) return;
+    commit(() => {
+      L.setTimes(t, x, today());
+      t.remind = fd.has('remind');
+      if (!state.tasks.includes(t)) state.tasks.push(t);
+    }, `Saved. ${plural(x.length, 'time')} a day, starting at ${L.fmtTime(x[0])}.`);
     dlg.close();
   },
   goal(f, fd) {
@@ -744,6 +796,7 @@ document.addEventListener('submit', (e) => {
   forms[f.dataset.form](f, new FormData(f));
 });
 document.addEventListener('input', (e) => {
+  if (e.target.form?.dataset.form === 'times') showTimes();
   if (e.target.id !== 'qa') return;
   const v = e.target.value.trim();
   if (!v) { $('#qa-preview').textContent = ''; return; }
@@ -767,26 +820,53 @@ wideMq.addEventListener('change', render);
 
 /* ---------- the clock ---------- */
 let last = L.clock(state.settings);
-async function alertsBetween(a, b) {
-  if (!state.settings.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
-  const due = L.occurrences(state, b.date).filter((o) => o.start !== null && !o.done && o.start > (a.date === b.date ? a.min : -1) && o.start <= b.min && o.start > b.min - 10);
-  for (const o of due) {
-    const opt = { body: o.quick ? L.fmtTime(o.start) : `${L.fmtTime(o.start)} to ${L.fmtTime(o.end)}`, icon: 'icons/icon-192.png', tag: `${o.id}${o.key}` };
+/** Show a system notification. False if the browser will not allow it. */
+async function popup(title, body, tag, data) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+  const opt = { body, tag, icon: 'icons/icon-192.png' };
+  try {
     const reg = await navigator.serviceWorker?.getRegistration();
-    try { if (reg) await reg.showNotification(o.task.title, opt); else new Notification(o.task.title, opt); } catch (err) { console.error(err); }
-  }
+    if (reg) await reg.showNotification(title, { ...opt, data, ...(data ? { actions: [{ action: 'done', title: 'Done' }, { action: 'snooze', title: 'In 10 minutes' }] } : {}) });
+    else new Notification(title, opt);
+    return true;
+  } catch (e) { console.error(e); return false; }
+}
+let snoozed = [];
+function remind(o) {
+  const body = o.quick ? `It is ${L.fmtTime(o.start)}.` : `${L.fmtTime(o.start)} to ${L.fmtTime(o.end)}`;
+  popup(o.task.title, body, `${o.id}${o.key}`, { id: o.id, key: o.key });
+  if (!document.hidden) toast(`${o.task.title}. ${body}`, () => reminderAct({ act: 'done', id: o.id, key: o.key }), 'Done', 30000);
+}
+function reminderAct({ act, id, key }) {
+  const o = typeof key === 'string' && /^\d{4}-\d{2}-\d{2}#\d+$/.test(key) ? occOf(id, key) : null;
+  if (!o) return;
+  if (act === 'done') { if (!o.done) commit(() => { o.task.done[key] = true; }, `${o.task.title}: done.`); }
+  else if (act === 'snooze') { snoozed.push({ at: Date.now() + 6e5, id, key }); toast(`I will remind you about “${o.task.title}” in 10 minutes.`); }
+}
+function reminders(a, b) {
+  if (!state.settings.notify) return;
+  const now = Date.now(), ready = snoozed.filter((x) => x.at <= now);
+  snoozed = snoozed.filter((x) => x.at > now);
+  const due = [...L.dueBetween(state, a, b), ...ready.map((x) => occOf(x.id, x.key)).filter((o) => o && !o.done)];
+  due.forEach(remind);
 }
 function tick() {
   const now = L.clock(state.settings);
   if (now.min === last.min && now.date === last.date) return;
-  alertsBetween(last, now);
+  const before = last;
   last = now;
   // Never redraw under someone who is typing or choosing.
   const typing = document.activeElement?.matches?.('#main input, #main select, #main textarea') && (ui.view !== 'today' || document.activeElement.value);
   if (state.settings.ready && !dlg.open && !typing && ui.view !== 'settings') render();
+  reminders(before, now);
 }
 setInterval(tick, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
 route();
+{ // Opened from a reminder's button while the app was closed
+  const q = new URLSearchParams(location.search);
+  if (q.has('act')) { reminderAct({ act: q.get('act'), id: q.get('id'), key: q.get('key') }); history.replaceState(null, '', location.pathname + location.hash); }
+}
+navigator.serviceWorker?.addEventListener('message', (e) => reminderAct(e.data || {}));
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));

@@ -187,3 +187,23 @@ test('visual map groups by area, folds repeats and goal sessions together', () =
   assert.deepEqual([m.done, m.total, m.empty.length], [2, 6, 8]);
   assert.equal(L.lifeMap(mk(), [T]).branches.length, 0);
 });
+test('water times are the ones the user picks', () => {
+  assert.deepEqual(L.spread('12:00', '20:00', 120), ['12:00', '14:00', '16:00', '18:00', '20:00']);
+  assert.deepEqual(L.spread('22:00', '01:00', 60), ['22:00', '23:00', '00:00', '01:00']);
+  assert.equal(L.spread('00:00', '23:59', 1).length, 24);
+  const t = L.newTask({ title: 'Water', date: '2026-12-01', repeat: 'daily', times: ['08:00', '12:00', '14:00'], done: { [`${T}#1`]: true, [`${T}#0`]: true, '2026-12-24#2': true } });
+  L.setTimes(t, ['12:00', '14:00'], T);
+  assert.deepEqual(t.done, { [`${T}#0`]: true, '2026-12-24#2': true });
+});
+test('reminders fire once, on time, and only when wanted', () => {
+  const s = mk([
+    { title: 'Water', date: T, times: ['12:00', '14:00'], dur: 5 }, { title: 'Quiet', date: T, times: ['12:00'], remind: false },
+    { title: 'Done', date: T, times: ['12:00'], done: { [`${T}#0`]: true } },
+  ]);
+  const at = (min) => ({ date: T, min });
+  const names = (a, b) => L.dueBetween(s, a, b).map((o) => `${o.task.title} ${o.time}`);
+  assert.deepEqual(names(at(719), at(720)), ['Water 12:00']);
+  assert.deepEqual(names(at(720), at(721)), []);
+  assert.deepEqual(names(at(600), at(800)), []); // computer was asleep: too late to nag
+  assert.equal((L.buildIcs(s, NOW).text.match(/BEGIN:VALARM/g) || []).length, 2);
+});

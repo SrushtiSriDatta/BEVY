@@ -1,6 +1,6 @@
 // Network first, so updates show up at once; the saved copy is used when offline.
-const PREFIX = 'daymap-';
-const CACHE = PREFIX + 'v1';
+const PREFIX = 'bevy-';
+const CACHE = PREFIX + 'v2';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/logic.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(
@@ -24,8 +24,14 @@ self.addEventListener('fetch', (e) => {
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
+  const { id, key } = e.notification.data || {};
+  const act = e.action; // 'done', 'snooze' or '' for a tap on the message itself
   e.waitUntil(self.clients.matchAll({ type: 'window' }).then((cs) => {
     const own = cs.find((c) => c.url.startsWith(self.registration.scope));
-    return own ? own.focus() : self.clients.openWindow('./');
+    if (own) {
+      if (act && id) { own.postMessage({ act, id, key }); return undefined; }
+      return own.focus();
+    }
+    return self.clients.openWindow(act && id ? `./?act=${act}&id=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}` : './');
   }));
 });
