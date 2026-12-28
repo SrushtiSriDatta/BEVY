@@ -23,7 +23,7 @@ function load() {
   return L.emptyState();
 }
 let state = load();
-const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false, whole: false, moreTips: false, setup: null };
+const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false, whole: false, moreTips: false, setup: null, recap: null, recapSpan: 'month', allWins: false };
 
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); queueAlarms(); return true; } catch (e) {
@@ -52,6 +52,7 @@ const PATHS = {
   groceries: '<path d="M3.5 9.5h17l-1.8 10.5H5.3zM8 9.5l3-6M16 9.5l-3-6"/>',
   wellbeing: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
   settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
+  recap: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21.5h4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -329,7 +330,7 @@ const views = {
     const { bed } = L.dayShape(state.settings), picks = st.min < bed - 30 ? L.quickPicks(state, st.date) : [];
     return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
       <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
-      <div class="today"><div class="t-now">${nowCard(st)}${missedHtml(st)}</div>
+      ${recapCard(st.date)}<div class="today"><div class="t-now">${nowCard(st)}${missedHtml(st)}</div>
       <section class="plan t-main">${quickForm()}
         ${picks.length ? `<div class="picks" role="group" aria-label="Add with one tap">${picks.map((p) => `<button type="button" class="cat-${p.cat}" data-act="pick" data-title="${esc(p.title)}">${icon('plus')}${esc(p.title)}</button>`).join('')}</div>` : ''}
         <div class="sub"><h2>${whole ? 'My whole day' : 'Coming up'}</h2><button type="button" class="link" data-act="whole" aria-expanded="${whole}">${whole ? 'Show less' : 'See my whole day'}</button></div>
@@ -461,7 +462,67 @@ const views = {
   },
 
   welcome: setupHtml,
+  recap: recapHtml,
 };
+
+/* ---------- review: the month and the year ----------
+   A few plain facts, biggest first. Cycle dates are left out on purpose. */
+const monthName = (m) => L.MONTHS[+m.slice(5) - 1];
+const shade = (n, most) => (n ? Math.round(35 + (n / most) * 65) : 0);
+function recapHtml() {
+  const t = today(), year = ui.recapSpan === 'year';
+  ui.recap ||= L.monthOf(t);
+  const span = (k, v) => `<button type="button" class="btn" data-act="recap-span" data-n="${k}" aria-pressed="${ui.recapSpan === k}">${v}</button>`;
+  const y = ui.recap.slice(0, 4), r = year ? L.yearRecap(state, y, t) : L.monthRecap(state, ui.recap, t);
+  const title = year ? y : `${monthName(ui.recap)} ${y}`, what = year ? 'year' : 'month', newer = year ? y < t.slice(0, 4) : ui.recap < L.monthOf(t);
+  const head = `<header class="head"><div><p>${r.over ? `Your ${what} in review` : `The ${what} so far, day ${r.soFar} of ${r.days.length}`}</p><h1>${title}</h1></div><div class="btns span">${span('month', 'Month')}${span('year', 'Year')}
+    <button type="button" class="btn icon" data-act="recap-move" data-n="-1" aria-label="Previous ${what}">${icon('left')}</button>${newer ? `<button type="button" class="btn icon" data-act="recap-move" data-n="1" aria-label="Next ${what}">${icon('right')}</button>` : ''}</div></header>`;
+  const total = r.tasks + r.habits;
+  if (!total && !r.wins.length) return `${head}<div class="blank"><h2>Nothing is ticked off in ${title}</h2><p>${r.over ? `BEVY has no finished tasks for this ${what}.` : 'Finish one thing today and your review starts here.'}</p></div>`;
+  const who = state.settings.name ? `${esc(state.settings.name)}, you` : 'You', top = r.areas[0]?.min;
+  const facts = [
+    year && r.top && ['Your strongest month', monthName(r.top.month), `${plural(r.top.n, 'thing')} finished on ${plural(r.top.active, 'day')}.`],
+    r.routine && r.routine.kept > 1 && ['Your steadiest routine', esc(r.routine.title), `Done on ${r.routine.kept} days${r.routine.best > 1 ? `, up to ${r.routine.best} in a row` : ''}.`],
+    r.best && r.best.n > 1 && ['Your fullest day', `${L.DAY_NAMES[L.dow(r.best.date)]}, ${L.fmtDate(r.best.date)}`, `You ticked off ${r.best.n} things.`],
+    r.goals && ['Weekly goals', `${r.reached} of ${r.goals} reached`, r.reached ? 'You planned it, then you did it.' : 'A smaller goal may fit better.'],
+    r.sleep !== null && ['Sleep', L.fmtDur(r.sleep), `On average each night. Your target is ${L.fmtDur(L.sleepTarget(state.settings))}.`],
+    r.screen !== null && ['Screen time', L.fmtDur(r.screen), `On average each day. Your limit is ${L.fmtDur(state.settings.screenLimit)}.`],
+  ].filter(Boolean);
+  return `${head}<div class="recap">
+    <section class="r-hero${year ? ' wide' : ''}"><p>${who} finished</p><p class="r-big">${total}</p><p>${[r.tasks && plural(r.tasks, 'task'), r.habits && plural(r.habits, 'small habit')].filter(Boolean).join(' and ')}${r.min ? `, about ${r.min < 90 ? L.fmtDur(r.min) : plural(Math.round(r.min / 60), 'hour')} of planned time` : ''}</p></section>
+    ${year ? yearDays(r) : monthDays(r)}
+    ${year ? '' : improvedHtml(t)}
+    ${r.areas.length ? `<section class="r-areas"><h2>Where your effort went</h2><ul>${r.areas.slice(0, 6).map((a) => `<li class="cat-${a.cat}"><span>${area(a.cat)}</span><span>${L.fmtDur(a.min)}</span><i style="width:${(a.min / top) * 100}%"></i></li>`).join('')}</ul></section>` : ''}
+    ${facts.length ? `<div class="r-facts">${facts.map(([k, v, d]) => `<section class="r-fact"><h2>${k}</h2><p class="r-mid">${v}</p><p>${d}</p></section>`).join('')}</div>` : ''}
+    ${r.wins.length ? `<section class="r-wins"><h2>What went well, in your words</h2><ul>${(ui.allWins ? r.wins : r.wins.slice(-8)).map((w) => `<li><span>${L.fmtDate(w.date)}</span>${esc(w.text)}</li>`).join('')}</ul>${r.wins.length > 8 && !ui.allWins ? `<button type="button" class="link" data-act="all-wins">Show all ${r.wins.length}</button>` : ''}</section>` : ''}
+    <section class="r-end"><p class="r-mid">${r.over ? `That was your ${year ? y : monthName(ui.recap)}.` : `And the ${what} is not over yet.`}</p><p>${r.over ? `Every one of these was a choice you made. Take what worked into the next ${what}.` : 'Every tick you add today shows up here.'}</p></section></div>`;
+}
+function monthDays(r) {
+  const most = Math.max(1, ...r.days.map((d) => d.n));
+  return `<section class="r-days"><h2>You showed up on ${plural(r.active, 'day')}</h2><div class="r-grid" role="img" aria-label="${r.active} of ${r.soFar} days with something done">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<b>${d}</b>`).join('')}${'<i class="off"></i>'.repeat((L.dow(r.days[0].date) + 6) % 7)}${r.days.map((d) => `<i class="${d.future ? 'later' : ''}${d.n ? ' on' : ''}" style="--a:${shade(d.n, most)}%" title="${L.fmtDate(d.date)}: ${d.n} done"><span>${+d.date.slice(8)}</span></i>`).join('')}</div><p class="hint">Stronger colour means more done that day.</p></section>`;
+}
+/** The whole year in one picture: a row for each month, a square for each day. */
+function yearDays(r) {
+  const most = Math.max(1, ...r.days.map((d) => d.n)), t = L.monthOf(today());
+  return `<section class="r-year"><h2>You showed up on ${r.active} of ${r.soFar} days</h2><div class="y-rows">${r.months.map((m) => `<button type="button" data-act="recap-open" data-n="${m.month}"${m.month > t ? ' disabled' : ''} aria-label="${monthName(m.month)}: ${plural(m.n, 'thing')} finished on ${plural(m.active, 'day')}"><b>${monthName(m.month).slice(0, 3)}</b><span class="y-days">${m.days.map((d) => `<i class="${d.future ? 'later' : ''}${d.n ? ' on' : ''}" style="--a:${shade(d.n, most)}%"></i>`).join('')}</span><em>${m.n || ''}</em></button>`).join('')}</div>
+    <p class="hint">Each square is one day. Stronger colour means more done. Tap a month to open it.</p></section>`;
+}
+function improvedHtml(t) {
+  const x = L.improvement(state, ui.recap, t); if (!x) return '';
+  const prev = monthName(x.prev), label = { tasks: 'Tasks finished', habits: 'Small habits', days: 'Days you showed up', sleep: 'Sleep each night', screen: 'Screen time each day' };
+  const val = (i, v) => (['sleep', 'screen'].includes(i.id) ? L.fmtDur(v) : v);
+  const row = (i) => `<li class="${i.better ? 'up' : ''}"><span>${label[i.id]}</span><strong>${val(i, i.now)}</strong><small>was ${val(i, i.was)}</small></li>`;
+  const up = x.items.filter((i) => i.better), rest = x.items.filter((i) => !i.better);
+  return `<section class="r-up"><h2>${up.length ? `What got better since ${prev}` : `Compared with ${prev}`}</h2>
+    ${up.length ? `<ul>${up.map(row).join('')}</ul>` : `<p>${prev} was a stronger month. Pick one of these to work on next.</p>`}${rest.length ? `${up.length ? '<h3>Room to grow</h3>' : ''}<ul>${rest.map(row).join('')}</ul>` : ''}
+    ${x.partial ? `<p class="hint">To be fair, this compares the first ${x.days} days of both months.</p>` : ''}</section>`;
+}
+/** A card on Today while a finished month is still fresh. */
+function recapCard(t) {
+  const m = L.recapDue(t); if (!m || state.settings.recapSeen === m) return '';
+  const r = L.monthRecap(state, m, t), n = r.tasks + r.habits; if (!n) return '';
+  return `<section class="recap-card"><p><strong>Your ${L.MONTHS[+m.slice(5) - 1]} recap is ready.</strong> You finished ${plural(n, 'thing')}.</p><div class="btns"><button type="button" class="btn small" data-act="recap-open" data-n="${m}">See my month</button>${m.endsWith('-12') ? `<button type="button" class="btn small" data-act="recap-year" data-n="${m}">See my whole year</button>` : ''}<button type="button" class="link" data-act="recap-hide" data-n="${m}">Not now</button></div></section>`;
+}
 
 /** Seven bars with a dashed line across. Each day: {date, min}, min null when unknown. */
 function weekChart(days, line, t, label, lineLabel) {
@@ -508,7 +569,7 @@ function cycleHtml(t) {
 }
 
 /* ---------- render ---------- */
-const NAV = [['today', 'Today'], ['map', 'Map'], ['calendar', 'Calendar'], ['goals', 'Goals'], ['groceries', 'Groceries'], ['wellbeing', 'Wellbeing'], ['settings', 'Settings']];
+const NAV = [['today', 'Today'], ['map', 'Map'], ['calendar', 'Calendar'], ['goals', 'Goals'], ['groceries', 'Groceries'], ['wellbeing', 'Wellbeing'], ['recap', 'Review'], ['settings', 'Settings']];
 const wideMq = matchMedia('(min-width: 1021px)');
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function render() {
@@ -653,6 +714,11 @@ const newGoalDialog = () => {
     <div class="btns"><button class="btn primary">Add goal</button></div></form>`);
 };
 
+function showReview(month) {
+  ui.recap = month; ui.allWins = false;
+  if (month === L.recapDue(today())) { state.settings.recapSeen = month; save(); }
+  if (location.hash === '#recap') { render(); scrollTo(0, 0); } else location.hash = 'recap';
+}
 const acts = {
   close: () => dlg.close(),
   'map-span'(d) { ui.mapSpan = d.n; render(); },
@@ -666,6 +732,12 @@ const acts = {
     commit(() => L.removeArea(state, d.id), own && n ? `Removed. ${plural(n, 'task')} moved to ${L.areaName(state.settings, 'personal')}.` : n ? 'Removed from your choices. Its tasks are still on your map.' : 'Removed.');
     dlg.close();
   },
+  'recap-open'(d) { ui.recapSpan = 'month'; showReview(d.n); },
+  'recap-year'(d) { ui.recapSpan = 'year'; showReview(d.n); },
+  'recap-span'(d) { ui.recapSpan = d.n; ui.allWins = false; const now = L.monthOf(today()); if (ui.recap > now) ui.recap = now; render(); },
+  'recap-move'(d) { ui.allWins = false; ui.recap = L.addMonths(ui.recap, d.n * (ui.recapSpan === 'year' ? 12 : 1)); render(); },
+  'all-wins'() { ui.allWins = true; render(); },
+  'recap-hide'(d) { commit(() => { state.settings.recapSeen = d.n; }, 'You can always find it under Review.', false); },
   whole() { ui.whole = !ui.whole; render(); },
   'more-tips'() { ui.moreTips = !ui.moreTips; render(); },
   pick(d) {
@@ -718,7 +790,7 @@ const acts = {
   'time-add'(d, el) { const list = $('.time-list', el.closest('form')); list.insertAdjacentHTML('beforeend', timeRow()); $('.time-row:last-child input', list).focus(); },
   'time-del'(d, el) { const f = el.closest('form'); el.closest('.time-row').remove(); $('[data-act=time-add]', f).focus(); },
   skip(d) { commit(() => { findTask(d.id).skip[d.date] = true; }, 'Skipped for that day.'); dlg.close(); },
-  'del-task'(d) { commit(() => { state.tasks = state.tasks.filter((t) => t.id !== d.id); }, 'Deleted.'); dlg.close(); },
+  'del-task'(d) { const ends = findTask(d.id)?.repeat !== 'none' && Object.keys(findTask(d.id)?.done || {}).length; commit(() => L.removeTask(state, d.id, today()), ends ? 'Deleted. What you already did still counts in your month.' : 'Deleted.'); dlg.close(); },
   'open-overdue': overdueDialog,
   sort(d) {
     const t = findTask(d.id); if (!t) return;
@@ -820,7 +892,7 @@ const acts = {
   },
   times(d) { const t = findTask(d.id); if (t) timesDialog(t); },
   water() {
-    const t = state.tasks.find((x) => x.repeat !== 'none' && /\bwater\b/i.test(x.title));
+    const t = state.tasks.find((x) => x.repeat !== 'none' && (!x.until || x.until >= today()) && /\bwater\b/i.test(x.title));
     timesDialog(t || L.newTask({ title: 'Drink water', cat: 'health', dur: 5, date: today(), repeat: 'daily', times: L.spread(state.settings.wake, '20:00', 120) }));
   },
   backup() {
@@ -1056,7 +1128,7 @@ async function popup(title, body, tag, data) {
 /* On Android the phone itself holds the alarms, so they ring when BEVY is closed. */
 const SNOOZE = 2e9; // ids from here up are one-off nudges, below are the plan
 const alarm = (x, id) => ({ id, title: x.title, body: x.body, channelId: 'reminders', ...(x.at ? { schedule: { at: x.at, allowWhileIdle: true } } : {}), // no time means show it now
-  ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : {}) });
+  ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : x.id === 'recap' ? { extra: { recap: true } } : {}) });
 const alarmId = (x) => { let h = 7; for (const c of `${x.id}${x.key}${+x.at}${x.title}`) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0; return h % (SNOOZE - 1) + 1; };
 let alarmTimer, alarmWork = Promise.resolve();
 function queueAlarms() {
@@ -1066,7 +1138,7 @@ function queueAlarms() {
 }
 async function syncAlarms() {
   const LN = native.LocalNotifications;
-  const want = new Map(state.settings.notify ? L.upcoming(state).map((x) => [alarmId(x), x]) : []);
+  const want = new Map(state.settings.notify ? [...L.upcoming(state), L.recapAlarm(state)].filter(Boolean).map((x) => [alarmId(x), x]) : []);
   const have = (await LN.getPending()).notifications.map((n) => n.id).filter((id) => id < SNOOZE);
   const stale = have.filter((id) => !want.has(id));
   if (stale.length) await LN.cancel({ notifications: stale.map((id) => ({ id })) });
@@ -1088,6 +1160,7 @@ async function startNative() {
   App.addListener('backButton', () => { if (dlg.open) dlg.close(); else if (ui.setup?.step > 1) acts['setup-back'](); else if (ui.setup?.again) acts['setup-close'](); else if (ui.view !== 'today') location.hash = 'today'; else App.exitApp(); });
   LN.addListener('localNotificationActionPerformed', (e) => {
     const x = e.notification.extra || {};
+    if (e.actionId === 'tap' && x.recap) { ui.recap = L.recapDue(today()) || L.monthOf(today()); location.hash = 'recap'; }
     if (e.actionId === 'done' || e.actionId === 'snooze') reminderAct({ act: e.actionId, ...x });
   });
   await LN.createChannel({ id: 'reminders', name: 'Reminders', description: 'When a task or habit is due', importance: 4, visibility: 1, vibration: true });

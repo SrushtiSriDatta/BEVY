@@ -388,6 +388,88 @@ export function routineStats(state, t, today) {
   return { streak, days };
 }
 
+/* ---------- the month in review ---------- */
+export const monthOf = (date) => date.slice(0, 7);
+export const addMonths = (month, n) => { const [y, m] = month.split('-').map(Number); return iso(new Date(y, m - 1 + n, 1, 12)).slice(0, 7); };
+export const monthEnd = (month) => addDays(`${addMonths(month, 1)}-01`, -1);
+/** Whose recap to offer today: this month's on its last day, last month's for a week after. */
+export const recapDue = (today) => (today === monthEnd(monthOf(today)) ? monthOf(today) : +today.slice(8) <= 7 ? addMonths(monthOf(today), -1) : null);
+
+/** Everything ticked off between two dates. Short habits are counted apart, so eight glasses of water do not look like eight chores. */
+function recapOf(state, from, end, today) {
+  const to = end < today ? end : today;
+  const within = (d) => d >= from && d <= to;
+  const perDay = {}, areas = {}, routines = [];
+  let tasks = 0, habits = 0, min = 0;
+  for (const t of state.tasks) {
+    const dates = Object.keys(t.done).map((k) => k.slice(0, 10)).filter(within);
+    if (!dates.length) continue;
+    if (t.dur <= QUICK_MIN) habits += dates.length; else { tasks += dates.length; min += dates.length * t.dur; areas[t.cat] = (areas[t.cat] || 0) + dates.length * t.dur; }
+    for (const d of dates) perDay[d] = (perDay[d] || 0) + 1;
+    if (t.repeat === 'none') continue;
+    // The same rule as the streaks: a day counts once 60% of its times are ticked
+    const need = Math.ceil(Math.max(1, t.times.length) * 0.6), got = {};
+    for (const d of dates) got[d] = (got[d] || 0) + 1;
+    let kept = 0, run = 0, best = 0;
+    for (let d = t.date > from ? t.date : from; d <= to; d = addDays(d, 1)) {
+      if (got[d] >= need) { kept++; run++; best = Math.max(best, run); }
+      else if (occursOn(t, d) && d !== today) run = 0;
+    }
+    if (kept) routines.push({ title: t.title, cat: t.cat, kept, best });
+  }
+  const days = []; for (let d = from; d <= end; d = addDays(d, 1)) days.push({ date: d, n: perDay[d] || 0, future: d > to });
+  const active = days.filter((d) => d.n), avg = (xs) => (xs.length >= 3 ? xs.reduce((a, x) => a + x, 0) / xs.length : null); // two nights are not an average
+  const goals = state.goals.filter((g) => within(g.week));
+  return {
+    over: end <= today, tasks, habits, min, days, active: active.length, soFar: diffDays(from, to) + 1,
+    areas: Object.entries(areas).map(([cat, m]) => ({ cat, min: m })).sort((a, b) => b.min - a.min),
+    routine: routines.sort((a, b) => b.kept - a.kept || b.best - a.best)[0] || null,
+    best: active.reduce((a, d) => (!a || d.n > a.n ? d : a), null),
+    goals: goals.length, reached: goals.filter((g) => { const p = goalProgress(state, g, today); return p.done >= p.target; }).length,
+    sleep: avg(Object.entries(state.sleep).filter(([d]) => within(d)).map(([, n]) => sleepMinutes(n))),
+    screen: avg(Object.entries(state.screen).filter(([d]) => within(d) && d !== today).map(([, m]) => m)),
+    wins: Object.entries(state.reviews).filter(([d, r]) => within(d) && r.win).sort().map(([date, r]) => ({ date, text: r.win })),
+  };
+}
+export const monthRecap = (state, month, today) => ({ month, ...recapOf(state, `${month}-01`, monthEnd(month), today) });
+export function yearRecap(state, year, today) {
+  const r = recapOf(state, `${year}-01-01`, `${year}-12-31`, today);
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const month = `${year}-${p2(i + 1)}`, days = r.days.filter((d) => monthOf(d.date) === month);
+    return { month, days, n: days.reduce((a, d) => a + d.n, 0), active: days.filter((d) => d.n).length };
+  });
+  return { year, ...r, months, top: months.reduce((a, m) => (m.n && (!a || m.n > a.n) ? m : a), null) };
+}
+/** This month beside the one before. While a month is still running, only the same number of days is compared.
+    Each item: {id, now, was, better: true | false | null when about the same}. Null without an earlier month. */
+export function improvement(state, month, today) {
+  const now = monthRecap(state, month, today), prev = addMonths(month, -1), end = monthEnd(prev);
+  const same = `${prev}-${p2(now.soFar)}`, cut = !now.over && same < end ? same : end;
+  const was = recapOf(state, `${prev}-01`, cut, cut);
+  if (!was.tasks && !was.habits) return null;
+  const item = (id, a, b, slack, up = a > b) => ({ id, now: a, was: b, better: Math.abs(a - b) <= slack ? null : up });
+  const out = [item('tasks', now.tasks, was.tasks, 0), item('habits', now.habits, was.habits, 0), item('days', now.active, was.active, 0)];
+  const goal = sleepTarget(state.settings), off = (x) => Math.abs(x - goal);
+  if (now.sleep !== null && was.sleep !== null) out.push(item('sleep', now.sleep, was.sleep, 10, off(now.sleep) < off(was.sleep)));
+  if (now.screen !== null && was.screen !== null) out.push(item('screen', now.screen, was.screen, 10, now.screen < was.screen));
+  return { prev, partial: cut !== end, days: now.soFar, items: out.filter((x) => x.now || x.was) };
+}
+/** The one reminder that the recap is ready: an hour before bed on the last day of the month. */
+export function recapAlarm(state, now = new Date()) {
+  const { date } = clock(state.settings, now), { bed } = dayShape(state.settings);
+  for (const month of [monthOf(date), addMonths(monthOf(date), 1)]) {
+    const at = fromIso(monthEnd(month)); at.setHours(0, bed - 60, 0, 0);
+    if (at > now) return { id: 'recap', key: '', at, title: `Your ${MONTHS[+month.slice(5) - 1]} recap is ready`, body: 'Look at everything you did this month.' };
+  }
+  return null;
+}
+/** Take a task away. A routine only ends, so what was already done still counts in the month. */
+export function removeTask(state, id, today) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (t && t.repeat !== 'none' && Object.keys(t.done).length) t.until = addDays(today, -1);
+  else state.tasks = state.tasks.filter((x) => x.id !== id);
+}
+
 /* ---------- goals ---------- */
 export function goalProgress(state, goal, today) {
   const sessions = [];
@@ -754,7 +836,7 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180 };
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null };
 export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], goals: [], groceries: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
@@ -783,6 +865,7 @@ export function normalize(raw) {
       name: str(s.name, 40), wake, bed,
       focusHours: num(s.focusHours, 1, 16, 8), screenLimit: num(s.screenLimit, 30, 960, 180), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
       theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
+      recapSeen: /^\d{4}-(0[1-9]|1[0-2])$/.test(s.recapSeen) ? s.recapSeen : null,
       areas, hiddenAreas: Object.keys(CATS).filter((c) => c !== 'personal' && Array.isArray(s.hiddenAreas) && s.hiddenAreas.includes(c)),
     },
     tasks: list(raw.tasks).filter((t) => isD(t.date) && t.title).map((t) => {

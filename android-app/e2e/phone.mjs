@@ -82,7 +82,7 @@ try {
   await js("location.hash='today';await new Promise(r=>setTimeout(r,300));location.hash='wellbeing';await new Promise(r=>setTimeout(r,1500));document.querySelector('.screen').scrollIntoView()");
   check(await js("return !!document.querySelector('.apps li')"), 'the most used apps are listed'); shot('2-screen-time');
 
-  for (const v of ['map', 'calendar', 'wellbeing', 'settings']) { await js(`location.hash='${v}'`); await wait(700); shot(`3-${v}`); }
+  for (const v of ['map', 'calendar', 'wellbeing', 'recap', 'settings']) { await js(`location.hash='${v}'`); await wait(700); shot(`3-${v}`); }
   adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); await wait(800);
   check(await js("return location.hash==='#today'"), 'back button returns to Today');
 

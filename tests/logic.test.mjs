@@ -279,3 +279,52 @@ test('one-tap tasks learn from the person and skip what is already planned', () 
   assert.ok(!picks.some((p) => p.title === 'Wash the dishes'));
   assert.ok(picks.every((p) => ['home', 'personal'].includes(p.cat)));
 });
+
+test('month recap counts only what was ticked in that month', () => {
+  const k = (d, i = 0) => [`${d}#${i}`, true], from = (...xs) => Object.fromEntries(xs);
+  const st = mk([
+    { title: 'Study', cat: 'study', repeat: 'daily', date: '2026-11-28', times: ['18:00'], dur: 60, done: from(k('2026-11-30'), k('2026-12-01'), k('2026-12-02'), k('2026-12-03'), k('2026-12-05')) },
+    { title: 'Drink water', cat: 'health', repeat: 'daily', date: '2026-12-01', times: ['08:00', '10:00', '12:00'], dur: 5, done: from(k('2026-12-01'), k('2026-12-01', 1), k('2026-12-02')) },
+    { title: 'Rent', cat: 'home', date: '2026-12-03', dur: 30, done: from(k('2026-12-03')) }, { title: 'Not done', date: '2026-12-04' },
+  ], { reviews: { '2026-12-02': { mood: 3, win: 'Finished arrays' }, '2026-11-02': { mood: 3, win: 'Old' } }, sleep: { '2026-12-01': { bed: '22:00', wake: '06:00', q: 2 } } });
+  const r = L.monthRecap(st, '2026-12', '2026-12-28');
+  assert.deepEqual([r.tasks, r.habits, r.min, r.active, r.soFar, r.days.length, r.over], [5, 3, 270, 4, 28, 31, false]);
+  assert.deepEqual(r.areas, [{ cat: 'study', min: 240 }, { cat: 'home', min: 30 }]);
+  assert.deepEqual([r.routine.title, r.routine.kept, r.routine.best], ['Study', 4, 3]);
+  assert.deepEqual([r.best.date, r.best.n], ['2026-12-01', 3]);
+  assert.deepEqual(r.wins.map((w) => w.text), ['Finished arrays']); assert.equal(r.sleep, null);
+  assert.equal(L.monthRecap(st, '2026-11', '2026-12-28').tasks, 1);
+  assert.ok(L.monthRecap(st, '2026-12', '2026-12-31').over);
+});
+test('the recap is offered at the end of a month and the week after', () => {
+  assert.deepEqual(['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-07', '2027-01-08', '2028-02-29'].map(L.recapDue), [null, '2026-12', '2026-12', '2026-12', null, '2028-02']);
+  const st = mk(); let a = L.recapAlarm(st, new Date(2026, 11, 28, 9));
+  assert.equal(+a.at, +new Date(2026, 11, 31, 21, 30)); assert.match(a.title, /December/);
+  a = L.recapAlarm(st, new Date(2026, 11, 31, 22)); assert.equal(+a.at, +new Date(2027, 0, 31, 21, 30));
+  st.settings.bed = '01:00'; assert.equal(+L.recapAlarm(st, new Date(2027, 0, 1, 0, 30)).at, +new Date(2027, 0, 31, 24, 0));
+});
+test('deleting a routine keeps what was done, and stops it from today', () => {
+  const st = mk([{ title: 'Study', repeat: 'daily', date: '2026-12-01', dur: 60, done: { '2026-12-28#0': true, '2026-12-02#0': true } }, { title: 'New', repeat: 'daily', date: '2026-12-28' }]);
+  for (const t of [...st.tasks]) L.removeTask(st, t.id, '2026-12-28');
+  assert.deepEqual(st.tasks.map((t) => t.title), ['Study']); assert.deepEqual(L.occurrences(st, '2026-12-28'), []);
+  assert.equal(L.monthRecap(st, '2026-12', '2026-12-28').tasks, 2);
+});
+
+test('year review adds up its months', () => {
+  const st = mk([{ title: 'Study', cat: 'study', repeat: 'daily', date: '2026-01-01', dur: 60, done: Object.fromEntries(['2025-12-31', '2026-01-01', '2026-03-05', '2026-03-06', '2026-12-31'].map((d) => [`${d}#0`, true])) }]);
+  const r = L.yearRecap(st, '2026', '2026-12-31');
+  assert.deepEqual([r.tasks, r.active, r.days.length, r.over], [4, 4, 365, true]);
+  assert.deepEqual(r.months.map((m) => m.n), [1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1]); assert.equal(r.top.month, '2026-03');
+  assert.equal(L.yearRecap(st, '2028', '2028-06-01').days.length, 366);
+});
+test('improvement compares the same number of days, and knows less screen time is better', () => {
+  const done = (...ds) => Object.fromEntries(ds.map((d) => [`${d}#0`, true]));
+  const st = mk([{ title: 'Study', repeat: 'daily', date: '2026-11-01', dur: 60, done: done('2026-11-02', '2026-11-20', '2026-11-21', '2026-12-01', '2026-12-02') }]);
+  for (const d of ['01', '02', '03']) { st.screen[`2026-11-${d}`] = 300; st.screen[`2026-12-${d}`] = 200; }
+  const by = (x) => Object.fromEntries(x.items.map((i) => [i.id, [i.now, i.was, i.better]]));
+  const early = L.improvement(st, '2026-12', '2026-12-10');
+  assert.ok(early.partial); assert.deepEqual(by(early), { tasks: [2, 1, true], days: [2, 1, true], screen: [200, 300, true] });
+  const full = L.improvement(st, '2026-12', '2026-12-31'); assert.ok(!full.partial); assert.deepEqual(by(full).tasks, [2, 3, false]);
+  assert.equal(L.improvement(st, '2026-11', '2026-12-31'), null);
+  assert.ok(L.improvement(mk([{ title: 'A', dur: 60, repeat: 'daily', date: '2026-02-01', done: done('2026-02-28', '2026-03-01') }]), '2026-03', '2026-03-30'));
+});
