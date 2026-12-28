@@ -226,6 +226,25 @@ function updateCard() {
   if (!ui.update || Date.now() < updateNote().quiet) return '';
   return `<section class="update"><p><strong>A new BEVY is ready.</strong> Tap Update, open the downloaded file and install it. Your tasks stay. Do not uninstall the old one first.</p><div class="btns"><a class="btn small primary" href="${APK}">Update</a><button type="button" class="link" data-act="update-later">Later</button></div></section>`;
 }
+/* ---------- important dates ---------- */
+const dateTint = (x) => `style="--c:var(--${L.DATE_KINDS[x.kind][1]})"`;
+const dateSpan = (x) => (x.total === 1 ? `${L.DAY_NAMES[L.dow(x.from)]}, ${L.fmtDate(x.from)}` : `${L.fmtDate(x.from)} to ${L.fmtDate(x.to)}, ${x.total} days`);
+const dateRow = (x, when = L.dateText(x)) => `<li ${dateTint(x)}><button type="button" class="date-row" data-act="date-edit" data-id="${x.id}"><i></i><span><strong>${esc(x.title)}</strong>${dateSpan(x)}</span><b>${when}</b></button></li>`;
+/** What is close enough to matter today. The calendar has the rest. */
+function soonHtml(t) {
+  const near = L.comingDates(state, t, 30); if (!near.length) return '';
+  return `<section class="soon" aria-label="Important dates"><ul class="dates">${near.slice(0, 3).map((x) => dateRow(x)).join('')}</ul>${near.length > 3 ? `<a href="#calendar">${near.length - 3} more in your calendar</a>` : ''}</section>`;
+}
+function dateDialog(x, day) {
+  const isNew = !x, d = x || { id: '', title: '', kind: 'exam', from: day, to: '', yearly: false };
+  openDialog(isNew ? 'Add an important date' : 'Change this date', `<form data-form="date" data-id="${d.id}" class="fields">
+    <fieldset class="seg"><legend>What is it?</legend>${Object.entries(L.DATE_KINDS).map(([k, [n]]) => `<label><input type="radio" name="kind" value="${k}"${k === d.kind ? ' checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>
+    <label>Name <input name="title" maxlength="80" value="${esc(d.title)}" placeholder="Semester exams" required></label>
+    <div class="pair"><label>From <input type="date" name="from" value="${d.from}" required></label><label>To <input type="date" name="to" value="${d.to === d.from ? '' : d.to}"></label></div>
+    <p class="hint">Only one day? Leave “To” empty.</p>
+    <label class="check"><input type="checkbox" name="yearly"${d.yearly ? ' checked' : ''}> Every year</label>
+    <div class="btns"><button class="btn primary">${isNew ? 'Add to calendar' : 'Save'}</button>${isNew ? '' : `<button type="button" class="btn danger" data-act="date-del" data-id="${d.id}">Delete</button>`}</div></form>`);
+}
 /** Bigger goals that run for 30 days and grow with every tick. */
 function aimsHtml(t) {
   const cards = [...state.aims].reverse().map((a) => {
@@ -543,7 +562,7 @@ const views = {
     const { bed } = L.dayShape(state.settings), picks = st.min < bed - 30 ? L.quickPicks(state, st.date) : [];
     return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
       <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
-      ${updateCard()}${recapCard(st.date)}<div class="today"><div class="t-now">${cheerCard(st)}${nowCard(st)}${missedHtml(st)}</div>
+      ${updateCard()}${recapCard(st.date)}${soonHtml(st.date)}<div class="today"><div class="t-now">${cheerCard(st)}${nowCard(st)}${missedHtml(st)}</div>
       <section class="plan t-main">${quickForm()}
         <button type="button" class="sort-open" data-act="sort-open">${icon('sort')}<span><strong>${ui.sort ? 'Go back to sorting my list' : 'Sort my list'}</strong>${state.later.length ? `${plural(state.later.length, 'thing')} can wait: ${esc(state.later.slice(0, 2).map((x) => x.title).join(', '))}${state.later.length > 2 ? '…' : ''}` : 'Too much to do? Write it all down and see what comes first.'}</span></button>
         ${picks.length ? `<div class="picks" role="group" aria-label="Add with one tap">${picks.map((p) => `<button type="button" class="cat-${p.cat}" data-act="pick" data-title="${esc(p.title)}">${icon('plus')}${esc(p.title)}</button>`).join('')}</div>` : ''}
@@ -594,9 +613,9 @@ const views = {
       const occ = L.occurrences(state, d).filter((o) => !o.quick);
       // One-time things are what you look for in a month; daily routines would drown them.
       const own = occ.filter((o) => o.task.repeat === 'none');
-      const per = L.periodOn(state, d);
-      cells.push(`<button type="button" class="cell${d.slice(0, 7) !== ui.calMonth ? ' out' : ''}${d === t ? ' is-today' : ''}${per ? ` per-${per}` : ''}" data-act="cal-day" data-date="${d}" aria-pressed="${d === ui.calDay}" aria-label="${L.DAY_NAMES[L.dow(d)]} ${L.fmtDate(d)}, ${plural(own.length, 'one-time task')}, ${plural(occ.length - own.length, 'routine')}${per ? `, period ${per}` : ''}">
-        <b>${+d.slice(8)}</b><span class="names">${own.slice(0, 2).map((o) => `<i class="cat-${o.task.cat}${o.done ? ' done' : ''}">${esc(o.task.title)}</i>`).join('')}${own.length > 2 ? `<u>${own.length - 2} more</u>` : ''}</span>
+      const per = L.periodOn(state, d), big = L.datesOn(state, d);
+      cells.push(`<button type="button" class="cell${d.slice(0, 7) !== ui.calMonth ? ' out' : ''}${d === t ? ' is-today' : ''}${per ? ` per-${per}` : ''}" data-act="cal-day" data-date="${d}" aria-pressed="${d === ui.calDay}" aria-label="${L.DAY_NAMES[L.dow(d)]} ${L.fmtDate(d)}, ${plural(own.length, 'one-time task')}, ${plural(occ.length - own.length, 'routine')}${per ? `, period ${per}` : ''}${big.map((x) => `, ${esc(x.title)}`).join('')}">
+        <b>${+d.slice(8)}</b>${big.length ? `<span class="spans">${big.slice(0, 3).map((x) => `<i ${dateTint(x)} class="${x.from === d ? 'a' : ''}${x.to === d ? ' z' : ''}">${x.from === d || L.dow(d) === 1 || d === first ? esc(x.title) : ''}</i>`).join('')}</span>` : ''}<span class="names">${own.slice(0, 2).map((o) => `<i class="cat-${o.task.cat}${o.done ? ' done' : ''}">${esc(o.task.title)}</i>`).join('')}${own.length > 2 ? `<u>${own.length - 2} more</u>` : ''}</span>
         <span class="dots">${own.slice(0, 4).map((o) => `<i class="cat-${o.task.cat}"></i>`).join('')}</span></button>`);
     }
     const sel = ui.calDay;
@@ -606,8 +625,9 @@ const views = {
       <button type="button" class="btn" data-act="cal-today">Today</button>
       <button type="button" class="btn icon" data-act="cal-move" data-n="1" aria-label="Next month">${icon('right')}</button></div></header>
       <div class="cols cal"><section><div class="wk" aria-hidden="true">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<span>${d}</span>`).join('')}</div><div class="grid">${cells.join('')}</div>
+      <div class="date-list"><div class="sub"><h2>Important dates</h2><button type="button" class="btn small" data-act="date-new">Add a date</button></div>${state.dates.length ? `<ul class="dates">${L.comingDates(state, t).map((x) => dateRow(x)).join('') || '<li>Nothing is coming up.</li>'}</ul>` : '<p>Exams, holidays, birthdays. Add the first and last day, and BEVY counts down for you.</p>'}</div>
       <p class="hint">The month shows one-time tasks. Pick a day to see its routines too.${state.settings.cycleOn && state.periods.length ? ' <span class="nw"><span class="key logged"></span> Period</span> <span class="nw"><span class="key expected"></span> Expected (estimate)</span>' : ''}</p></section>
-      <section class="plan"><h2>${esc(L.relDay(sel, t))}${Math.abs(L.diffDays(t, sel)) < 7 ? `, ${L.fmtDate(sel)}` : ''}</h2><p class="hint">${load ? `${L.fmtDur(load)} of focused work planned` : 'No focused work planned'}</p>${quickForm(sel)}${timeline(sel)}</section></div>`;
+      <section class="plan"><h2>${esc(L.relDay(sel, t))}${Math.abs(L.diffDays(t, sel)) < 7 ? `, ${L.fmtDate(sel)}` : ''}</h2><p class="hint">${load ? `${L.fmtDur(load)} of focused work planned` : 'No focused work planned'}</p>${L.datesOn(state, sel).length ? `<ul class="dates on-day">${L.datesOn(state, sel).map((x) => dateRow(x, x.total > 1 ? `Day ${x.day} of ${x.total}` : '')).join('')}</ul>` : ''}${quickForm(sel)}${timeline(sel)}</section></div>`;
   },
 
   goals() {
@@ -1073,6 +1093,9 @@ const acts = {
     });
     overdueDialog();
   },
+  'date-new'() { dateDialog(null, ui.calDay || today()); },
+  'date-edit'(d) { const x = state.dates.find((y) => y.id === d.id); if (x) dateDialog(x); },
+  'date-del'(d) { commit(() => { state.dates = state.dates.filter((x) => x.id !== d.id); }, 'Date removed.'); dlg.close(); },
   'cal-day'(d) { ui.calDay = d.date; ui.calMonth = d.date.slice(0, 7); render(); },
   'cal-move'(d) { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = L.iso(new Date(y, m - 1 + +d.n, 1, 12)).slice(0, 7); render(); },
   'cal-today'() { ui.calDay = today(); ui.calMonth = ui.calDay.slice(0, 7); render(); },
@@ -1289,6 +1312,15 @@ const forms = {
     if (f.dataset.unsure) u.unsure = u.unsure.filter((_, i) => i !== +f.dataset.unsure);
     dlg.close();
   },
+  date(f, fd) {
+    const title = fd.get('title').trim(), from = fd.get('from'), to = fd.get('to') || from; if (!title) { f.elements.title.focus(); return; }
+    if (to < from) { toast('The last day is before the first day. Please check.'); return; }
+    if (L.diffDays(from, to) > 365) { toast('That is longer than a year. Please check the dates.'); return; }
+    if (!fd.has('yearly') && to < today()) { toast('Those days are already over. Please check the dates.'); return; }
+    const x = { id: f.dataset.id || L.uid(), title, kind: fd.get('kind'), from, to, yearly: fd.has('yearly') }, i = state.dates.findIndex((y) => y.id === x.id), n = L.nextDate(x, today());
+    commit(() => { if (i < 0) state.dates.push(x); else state.dates[i] = x; if (ui.view === 'calendar') { ui.calMonth = L.monthOf(n.inDays < 0 ? today() : n.from); ui.calDay = n.inDays < 0 ? today() : n.from; } }, `${title}: ${L.dateText(n).replace(/^[TLD]/, (c) => c.toLowerCase())}.`);
+    dlg.close();
+  },
   'todo-add'(f, fd) {
     const text = fd.get('q').trim(); if (!text) { f.elements.q.focus(); return; }
     const p = L.parseQuick(text, state.settings); // a day or time in the words means it belongs in the calendar
@@ -1470,7 +1502,7 @@ async function popup(title, body, tag, data) {
 /* On Android the phone itself holds the alarms, so they ring when BEVY is closed. */
 const SNOOZE = 2e9; // ids from here up are one-off nudges, below are the plan
 const alarm = (x, id) => ({ id, title: x.title, body: x.body, channelId: 'reminders', ...(x.at ? { schedule: { at: x.at, allowWhileIdle: true } } : {}), // no time means show it now
-  ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : ['recap', 'cheer'].includes(x.id) ? { extra: { [x.id]: true } } : {}) });
+  ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : ['recap', 'cheer', 'date'].includes(x.id) ? { extra: { [x.id]: true } } : {}) });
 const alarmId = (x) => { let h = 7; for (const c of `${x.id}${x.key}${+x.at}${x.title}${x.id === 'cheer' ? x.body : ''}`) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0; return h % (SNOOZE - 1) + 1; };
 let alarmTimer, alarmWork = Promise.resolve();
 function queueAlarms() {
@@ -1480,7 +1512,7 @@ function queueAlarms() {
 }
 async function syncAlarms() {
   const LN = native.LocalNotifications;
-  const want = new Map(state.settings.notify ? [...L.upcoming(state), L.recapAlarm(state), ...L.cheerAlarms(state)].filter(Boolean).map((x) => [alarmId(x), x]) : []);
+  const want = new Map(state.settings.notify ? [...L.upcoming(state), L.recapAlarm(state), ...L.dateAlarms(state), ...L.cheerAlarms(state)].filter(Boolean).map((x) => [alarmId(x), x]) : []);
   const have = (await LN.getPending()).notifications.map((n) => n.id).filter((id) => id < SNOOZE);
   const stale = have.filter((id) => !want.has(id));
   if (stale.length) await LN.cancel({ notifications: stale.map((id) => ({ id })) });
@@ -1505,6 +1537,7 @@ async function startNative() {
     const x = e.notification.extra || {};
     if (e.actionId === 'tap' && x.recap) { ui.recap = L.recapDue(today()) || L.monthOf(today()); location.hash = 'recap'; }
     if (e.actionId === 'tap' && x.cheer) location.hash = 'map';
+    if (e.actionId === 'tap' && x.date) location.hash = 'calendar';
     if (e.actionId === 'done' || e.actionId === 'snooze') reminderAct({ act: e.actionId, ...x });
   });
   await LN.createChannel({ id: 'reminders', name: 'Reminders', description: 'When a task or habit is due', importance: 4, visibility: 1, vibration: true });
@@ -1529,7 +1562,8 @@ function reminders(a, b) {
   snoozed = snoozed.filter((x) => x.at > now);
   const due = [...L.dueBetween(state, a, b), ...ready.map((x) => occOf(x.id, x.key)).filter((o) => o && !o.done)];
   due.forEach(remind);
-  const m = L.cheerMin(state.settings);
+  const m = L.cheerMin(state.settings), eve = L.dateMin(state.settings);
+  if (!native && a.date === b.date && a.min < eve && b.min >= eve) state.dates.map((x) => L.nextDate(x, L.addDays(b.date, 1))).filter((x) => x?.inDays === 0).forEach((x) => { const c = L.dateNews(x); popup(c.title, c.body, `bevy-${x.id}`); });
   if (!native && state.settings.cheer !== false && a.date === b.date && a.min < m && b.min >= m) { const c = L.cheer(state, b.date); popup(c.title, c.body, 'bevy-cheer'); }
 }
 function tick() {

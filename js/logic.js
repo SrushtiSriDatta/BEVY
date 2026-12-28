@@ -920,6 +920,38 @@ export function dayRows(blocks, settings, days) {
   if (bed - at >= 15) rows.push({ gap: bed - at, start: at, end: bed });
   return { rows, loose: mine.filter((b) => b.times.length !== 1), filled, awake: bed - wake };
 }
+/* ---------- important dates ----------
+   Exams, holidays, birthdays: {id, title, kind, from, to, yearly}. They last whole days and are never ticked. */
+export const DATE_KINDS = { exam: ['Exams', 'red'], due: ['Important date', 'indigo'], holiday: ['Holiday or trip', 'mint'], birthday: ['Birthday', 'food'] };
+/** The time this date happens that is running or next on `day`. Null when it is over for good. */
+export function nextDate(x, day) {
+  const len = diffDays(x.from, x.to); let from = x.from;
+  if (x.yearly) for (let y = Math.max(+x.from.slice(0, 4), +day.slice(0, 4) - 1); ; y++) {
+    const m = +x.from.slice(5, 7) - 1; let d = new Date(y, m, +x.from.slice(8), 12);
+    if (d.getMonth() !== m) d = new Date(y, m + 1, 0, 12); // 29 February, in a year without one
+    from = iso(d); if (addDays(from, len) >= day) break;
+  }
+  const to = addDays(from, len);
+  return to < day ? null : { ...x, from, to, total: len + 1, inDays: diffDays(day, from), day: diffDays(from, day) + 1 };
+}
+export const datesOn = (state, day) => state.dates.map((x) => nextDate(x, day)).filter((x) => x && x.from <= day).sort((a, b) => (a.from < b.from ? -1 : 1));
+export const comingDates = (state, today, days = 400) => state.dates.map((x) => nextDate(x, today)).filter((x) => x && x.inDays <= days).sort((a, b) => (a.from === b.from ? 0 : a.from < b.from ? -1 : 1));
+export function dateText(x) {
+  if (x.inDays > 1) return `${x.inDays} days to go`;
+  if (x.inDays === 1) return 'Tomorrow';
+  return x.total === 1 ? 'Today' : x.day === x.total ? 'Last day' : `Day ${x.day} of ${x.total}`;
+}
+export const dateMin = (settings) => dayShape(settings).bed - 120;
+/** A nudge two hours before bed on the evening before. */
+export const dateNews = (x) => ({ title: `${x.title}: ${x.total > 1 ? 'starts ' : ''}tomorrow`, body: x.kind === 'exam' ? 'Pack what you need and sleep well. You have got this.' : x.kind === 'birthday' ? 'Think of something nice tonight.' : 'Just so it does not surprise you.' });
+export function dateAlarms(state, now = new Date()) {
+  const { date } = clock(state.settings, now);
+  return state.dates.map((x) => nextDate(x, addDays(date, 1))).filter((x) => x && x.inDays >= 0 && x.inDays < 60).map((x) => {
+    const at = fromIso(addDays(x.from, -1)); at.setHours(0, dateMin(state.settings), 0, 0);
+    return { id: 'date', key: '', at, ...dateNews(x) };
+  }).filter((a) => a.at > now);
+}
+
 /* ---------- to-do ----------
    Things with no day yet live in state.later. Ticked, one becomes a finished task of that day, so it counts everywhere. */
 export function tickTodo(state, id, today) {
@@ -1057,13 +1089,17 @@ export function buildIcs(state, now = new Date()) {
       moved.forEach(([k, v]) => { event(`${t.id}-${i}-${k.slice(0, 10)}`, t, k.slice(0, 10), v); count++; });
     });
   }
+  for (const d of state.dates) { // whole days; the end is the day after, as calendars expect
+    if (!d.yearly && d.to < today) continue;
+    L.push('BEGIN:VEVENT', `UID:${d.id}-day@bevy`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${d.from.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(d.to, 1).replace(/-/g, '')}`, `SUMMARY:${icsEsc(d.title)}`, ...(d.yearly ? ['RRULE:FREQ=YEARLY'] : []), 'TRANSP:TRANSPARENT', 'END:VEVENT'); count++;
+  }
   L.push('END:VCALENDAR');
   return { text: L.map(fold).join('\r\n') + '\r\n', count };
 }
 
 /* ---------- saved data ---------- */
 export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, cheer: true, win: null, routine: '' };
-export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, story: { day: '', off: '', month: '' }, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], aims: [], sleep: {}, screen: {}, periods: [], reviews: {} });
+export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, story: { day: '', off: '', month: '' }, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], aims: [], dates: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
 export function normalize(raw) {
@@ -1114,6 +1150,7 @@ export function normalize(raw) {
     later: [...buy.map((title, i) => ({ id: `buy${i}`, title, cat: 'home', dur: 30 })), ...list(raw.later).filter((x) => x.title)].map((x) => ({ id: idOk(x.id), title: str(x.title, 120), cat: catOk(x.cat), dur: num(x.dur, 1, 720, 30) })),
     goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: catOk(g.cat), week: g.week, target: num(g.target, 1, 50, 1) })),
     aims: list(raw.aims).filter((a) => isD(a.start) && a.title).map((a) => ({ id: idOk(a.id), title: str(a.title, 120), cat: catOk(a.cat), start: a.start, target: num(a.target, 1, 400, 12), reached: isD(a.reached) ? a.reached : null })),
+    dates: list(raw.dates).filter((x) => isD(x.from) && x.title).map((x) => ({ id: idOk(x.id), title: str(x.title, 80), kind: Object.hasOwn(DATE_KINDS, x.kind) ? x.kind : 'due', from: x.from, to: isD(x.to) && x.to >= x.from && diffDays(x.from, x.to) < 366 ? x.to : x.from, yearly: !!x.yearly })),
     sleep: Object.fromEntries(Object.entries(obj(raw.sleep)).filter(([k, v]) => isD(k) && v && isT(v.bed) && isT(v.wake)).map(([k, v]) => [k, { bed: v.bed, wake: v.wake, q: num(v.q, 1, 3, 2) }])),
     screen: Object.fromEntries(Object.entries(obj(raw.screen)).filter(([k, v]) => isD(k) && Number.isFinite(v)).map(([k, v]) => [k, num(v, 0, 1440, 0)])),
     periods: [...new Set((Array.isArray(raw.periods) ? raw.periods : []).filter(isD))].sort(),

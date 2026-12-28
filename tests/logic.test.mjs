@@ -448,3 +448,17 @@ test('a to-do can be ticked, put back, or given a day, and counts once done', ()
   L.planTodo(st, 'b', L.addDays(T, 1), '18:00'); assert.deepEqual([st.later.length, st.tasks[0].date, st.tasks[0].times, st.tasks[0].dur, st.tasks[0].todo], [1, L.addDays(T, 1), ['18:00'], 45, undefined]);
   assert.equal(L.tickTodo(st, 'gone', T), null);
 });
+
+test('important dates count down, run over several days and come back every year', () => {
+  const D = (x) => ({ id: 'e', title: 'Exams', kind: 'exam', yearly: false, to: x.from, ...x });
+  const ex = D({ from: '2027-01-05', to: '2027-01-15' }), txt = (d, x = ex) => { const n = L.nextDate(x, d); return n && L.dateText(n); };
+  assert.deepEqual(['2026-12-28', '2027-01-04', '2027-01-05', '2027-01-15', '2027-01-16'].map((d) => txt(d)), ['8 days to go', 'Tomorrow', 'Day 1 of 11', 'Last day', null]);
+  const st = mk([], { dates: [ex, D({ id: 'b', title: 'Mum', kind: 'birthday', from: '1970-01-06', yearly: true })] });
+  assert.deepEqual(L.datesOn(st, '2027-01-06').map((x) => x.title), ['Exams', 'Mum']); assert.equal(L.datesOn(st, '2027-01-04').length, 0);
+  const trip = D({ from: '2025-12-30', to: '2026-01-02', yearly: true }); assert.deepEqual([txt('2027-01-01', trip), txt('2027-01-03', trip)], ['Day 3 of 4', '361 days to go']);
+  assert.equal(L.nextDate(D({ from: '2024-02-29', yearly: true }), '2027-01-01').from, '2027-02-28');
+  const al = L.dateAlarms(st, new Date(2026, 11, 28, 9)); assert.deepEqual(al.map((a) => [a.title, a.at.getDate(), a.at.getHours()]), [['Exams: starts tomorrow', 4, 20], ['Mum: tomorrow', 5, 20]]);
+  assert.equal(L.dateAlarms(st, new Date(2027, 0, 4, 21)).length, 1);
+  assert.deepEqual(L.normalize(st).dates, st.dates); assert.deepEqual(L.normalize({ settings: {}, tasks: [], dates: [{ title: 'x', from: '2027-01-05', to: '2020-01-01', kind: 'constructor' }, { title: 'y' }] }).dates.map((x) => [x.to, x.kind]), [['2027-01-05', 'due']]);
+  const ics = L.buildIcs(st, new Date(2026, 11, 28, 9)).text; assert.match(ics, /DTSTART;VALUE=DATE:20270105\r\nDTEND;VALUE=DATE:20270116/); assert.match(ics, /RRULE:FREQ=YEARLY/);
+});
