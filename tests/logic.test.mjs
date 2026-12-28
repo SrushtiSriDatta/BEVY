@@ -260,3 +260,22 @@ test('screen time: limit, average, phone data and advice', () => {
   assert.deepEqual([n.settings.screenLimit, n.screen], [30, { [T]: 1440 }]);
   assert.deepEqual(L.normalize({ settings: {}, tasks: [] }).screen, {});
 });
+
+test('setup suggests only what was chosen, and nothing already planned', () => {
+  const st = L.emptyState(), day = '2026-12-28';
+  const rows = L.routinesFor(st, ['food', 'home'], ['Garden'], st.settings, day);
+  assert.deepEqual(rows.map((t) => t.title), ['Breakfast', 'Lunch', 'Dinner', 'Household work', 'Garden']);
+  assert.equal(rows.at(-1).own, 'Garden');
+  st.tasks = rows.slice(0, 3);
+  assert.deepEqual(L.routinesFor(st, ['food'], [], st.settings, day), []);
+});
+test('one-tap tasks learn from the person and skip what is already planned', () => {
+  const st = L.emptyState(), day = '2026-12-28';
+  st.settings.hiddenAreas = Object.keys(L.CATS).filter((c) => !['personal', 'home'].includes(c));
+  const add = (title, date) => st.tasks.push(L.newTask({ title, cat: 'home', date, dur: 15 }));
+  add('Water plants', '2026-12-20'); add('Water plants', '2026-12-24'); add('Wash the dishes', day);
+  const picks = L.quickPicks(st, day);
+  assert.equal(picks[0].title, 'Water plants'); assert.equal(picks[0].dur, 15);
+  assert.ok(!picks.some((p) => p.title === 'Wash the dishes'));
+  assert.ok(picks.every((p) => ['home', 'personal'].includes(p.cat)));
+});

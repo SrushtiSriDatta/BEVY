@@ -217,7 +217,21 @@ summary { cursor: pointer; color: var(--link); padding: 6px 0; } table { width: 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; } .chips li { display: flex; align-items: center; background: var(--well); border-radius: 8px; padding-left: 12px; font-size: .94rem; } .chips .btn { min-height: 38px; width: 38px; } .chips .ico { width: 16px; }
 .steps { display: grid; gap: 8px; font-size: .94rem; color: var(--soft); } .steps strong { color: var(--ink); }
 
-.welcome { max-width: 560px; margin: 0 auto; display: grid; gap: 20px; } .welcome .btn { justify-self: start; }
+.welcome { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; } .welcome > .btn, .welcome > .link { justify-self: start; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .steps-at { color: var(--soft); font-weight: 600; font-size: .94rem; margin-bottom: -14px; }
+.pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; } .pick label { position: relative; } .pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pick label > span, .pick .mine { display: flex; align-items: center; gap: 10px; min-height: 54px; height: 100%; padding: 8px 14px; border: 2px solid var(--rule); border-radius: 12px; background: var(--panel); font-weight: 600; overflow-wrap: anywhere; } .pick i { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--c, var(--link)); }
+.pick label:hover > span { border-color: var(--soft); } .pick input:checked + span, .pick .mine { border-color: var(--link); background: var(--well); } .pick input:checked + span i, .pick .mine i { background: var(--c, var(--link)); } .pick input:focus-visible + span { outline: 3px solid var(--sun); outline-offset: 2px; }
+.mine button { margin-left: auto; width: 36px; height: 36px; padding: 7px; background: none; border: 0; } .add { display: flex; gap: 8px; }
+.plan-rows { display: grid; } .plan-rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); } .plan-rows label { flex: 1 1 200px; display: flex; align-items: center; gap: 10px; min-height: 40px; font-weight: 600; overflow-wrap: anywhere; } .plan-rows label input { width: 22px; height: 22px; flex: none; }
+.plan-rows li > div { display: flex; align-items: center; gap: 8px; } .plan-rows input[type=time], .plan-rows div .hint { width: 136px; flex: none; } .plan-rows select { width: 132px; } .plan-rows li:has(input:not(:checked)[type=checkbox]) > div { opacity: .45; }
+
+/* Today: what to do now, then add, then what is next */
+.today { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr; grid-template-areas: "main now" "main tips"; gap: 20px 32px; align-items: start; } .today > * { min-width: 0; }
+.t-now { grid-area: now; display: grid; gap: 12px; } .t-main { grid-area: main; } .t-tips { grid-area: tips; display: grid; gap: 28px; } .t-tips .ask { margin: 0; } .t-main .sub { margin-top: 20px; } .t-main .ribbon { margin: 12px 0 20px; }
+.missed .btn { flex: none; } .mentor > .link { justify-self: start; }
+.t-main .preview:empty { display: none; }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; } .picks button { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 6px 14px 6px 10px; border: 1px solid var(--rule); border-radius: 21px; background: var(--panel); } .picks button:hover { border-color: var(--soft); } .picks .ico { width: 18px; height: 18px; color: var(--c); }
 
 dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow: auto; border: 0; border-radius: 14px; padding: 22px; background: var(--panel); color: var(--ink); }
 dialog::backdrop { background: #06181599; }
@@ -230,6 +244,7 @@ dialog::backdrop { background: #06181599; }
 #toast button { background: none; border: 0; font-weight: 700; color: var(--sun); padding: 4px; } [data-theme=dark] #toast button { color: #0c5f54; }
 
 @media (max-width: 1020px) {
+  .today { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "now" "main" "tips"; }
   .cols, .cols.cal { grid-template-columns: minmax(0, 1fr); } .cols .side { order: 0; } .cols .desk { display: none; }
 }
 @media (max-width: 1020px) {
@@ -246,6 +261,9 @@ dialog::backdrop { background: #06181599; }
   .gear { position: absolute; right: 12px; top: calc(16px + env(safe-area-inset-top, 0px)); width: 44px; height: 44px; display: grid; place-items: center; color: var(--ink); border-radius: 8px; } .gear[aria-current] { background: var(--well); }
   #nav a:last-child { display: none; }
   #nav a { flex: 1; min-width: 0; margin: 0; flex-direction: column; gap: 2px; padding: 7px 0; font-size: .7rem; line-height: 1.2; }
+  .hero { padding: 14px 20px; } .hero img { width: 190px; } .hero p { font-size: 1.1rem; margin-top: 6px; }
+  .plan-rows li > div { flex: 1 1 100%; } .plan-rows div > * { flex: 1 !important; min-width: 0; }
+  .t-main .picks { flex-wrap: nowrap; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 6px; scrollbar-width: none; } .picks button { flex: none; }
   .line { --gut: 68px; } .row-time { font-size: .8rem; padding-right: 6px; }
   .cell { min-height: 54px; align-items: center; padding: 3px 0; } .names { display: none; } .dots { display: flex; padding: 0; } .wk { text-align: center; } .wk span { padding: 0; }
   .routines li { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; } .routines .row-main { grid-column: 1 / -1; } .fort { grid-column: 1; }

@@ -51,9 +51,8 @@ try {
   let js = await attach();
   await wait(3000); shot('1-welcome');
   assert(await js("return Capacitor.isNativePlatform() && !!document.querySelector('form.welcome')"), 'opens as a native app on the welcome screen');
-  await js("const f=document.querySelector('form.welcome');f.elements.name.value='Asha';f.requestSubmit()");
-  await wait(500);
-  await js("document.querySelector('.ask [data-act=notify]').click()");
+  // Three steps: what they want, their hours, the ready-made plan. Reminders are ticked on the last one.
+  await js("const go=()=>document.querySelector('form.welcome').requestSubmit();document.querySelectorAll('input[name=area]').forEach(x=>x.click());go();document.querySelector('form.welcome').elements.name.value='Asha';go();go()");
   let shown = false;
   for (let i = 0; i < 15 && !shown; i++) { await wait(2000); shown = shade().includes('Reminders are on'); }
   shot('2-today');

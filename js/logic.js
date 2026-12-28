@@ -548,7 +548,7 @@ export function mentor(state, now = new Date()) {
   }
 
   if (min < wake + 300 && !state.sleep[date]) {
-    msgs.push({ id: 'sleep', tone: 'calm', text: 'How did you sleep? Log it and I will adjust how much to expect from you today.', actions: [{ label: 'Log last night', act: 'log-sleep' }] });
+    msgs.push({ id: 'sleep', tone: 'calm', text: 'How did you sleep? Log it and I will adjust how much to expect from you today.', actions: [{ label: 'Slept as planned', act: 'sleep-usual' }, { label: 'Different times', act: 'log-sleep' }] });
   }
 
   // Too much planned
@@ -663,6 +663,44 @@ export function buildRoutines(ids, settings, today) {
       for (let x = wake; x <= bed - 60; x += p.every) times.push(toTime(x));
       out.push(newTask({ ...base, title: p.title, dur: p.dur, times }));
     } else out.push(newTask({ ...base, title: p.title, dur: p.dur, times: [at(p.at)] }));
+  }
+  return out;
+}
+
+/** Suggested routines for the areas someone chose, plus one for each area they named themselves.
+    Leaves out anything already in their plan. `own` marks a task whose area does not exist yet. */
+export function routinesFor(state, areaIds, own, settings, today) {
+  const have = new Set(state.tasks.filter((t) => t.repeat !== 'none' && (!t.until || t.until >= today)).map((t) => t.title.toLowerCase()));
+  const out = buildRoutines(PRESETS.filter((p) => areaIds.includes(p.cat)).map((p) => p.id), settings, today).filter((t) => !have.has(t.title.toLowerCase()));
+  for (const name of own) {
+    if (have.has(name.toLowerCase())) continue;
+    const slot = findSlot({ ...state, settings, tasks: [...state.tasks, ...out] }, today, 30, dayMin('17:00', settings)) || '17:00';
+    out.push({ ...newTask({ title: name, date: today, repeat: 'daily', times: [slot] }), own: name });
+  }
+  return out;
+}
+
+/* ---------- one-tap tasks ---------- */
+const CHORES = {
+  home: ['Wash the dishes', 'Do the laundry', 'Take out the trash', 'Pay the bills'], grocery: ['Buy vegetables', 'Buy milk'], food: ['Cook dinner'],
+  work: ['Reply to emails'], study: ['Revise my notes'], job: ['Apply to one job'], health: ['Go for a walk'], personal: ['Call family'],
+};
+/** Short tasks to add with one tap: what this person adds most often, then common chores from their areas. */
+export function quickPicks(state, date, max = 6) {
+  const busy = new Set(state.tasks.filter((t) => occursOn(t, date) || (t.repeat === 'none' && t.date > date)).map((t) => t.title.toLowerCase()));
+  const seen = new Map();
+  for (const t of state.tasks) {
+    if (t.repeat !== 'none' || t.goalId) continue;
+    const k = t.title.toLowerCase(), x = seen.get(k) || { n: 0 };
+    seen.set(k, { title: t.title, cat: t.cat, dur: t.dur, n: x.n + 1 });
+  }
+  const mine = [...seen.values()].filter((x) => x.n > 1).sort((a, b) => b.n - a.n);
+  const lists = areasOf(state.settings).filter((a) => !a.hidden && CHORES[a.id]).map((a) => CHORES[a.id].map((title) => ({ title, cat: a.id, dur: 20 })));
+  const common = [0, 1, 2, 3].flatMap((i) => lists.map((l) => l[i]).filter(Boolean));
+  const out = [];
+  for (const x of [...mine, ...common]) {
+    const k = x.title.toLowerCase();
+    if (out.length < max && !busy.has(k)) { busy.add(k); out.push({ title: x.title, cat: x.cat, dur: x.dur }); }
   }
   return out;
 }

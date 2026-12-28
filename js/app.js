@@ -23,7 +23,7 @@ function load() {
   return L.emptyState();
 }
 let state = load();
-const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false };
+const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false, whole: false, moreTips: false, setup: null };
 
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); queueAlarms(); return true; } catch (e) {
@@ -186,10 +186,81 @@ function nowCard(st) {
     ${filler && st.min < bed ? `<p>Good moment for “${esc(filler.task.title)}”.</p><div class="btns"><button type="button" class="btn sun" data-act="start-now" data-id="${filler.id}" data-key="${filler.key}">Start it now</button></div>` : ''}</section>`;
 }
 
-function mentorHtml() {
+function mentorHtml(st) {
   const attrs = (a) => Object.entries(a).filter(([k]) => k !== 'label').map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
-  return `<section class="mentor"><h2>Your mentor says</h2>${L.mentor(state).map((m) => `<div class="msg ${m.tone}"><p>${esc(m.text)}</p>${m.actions.map((a) => `<button type="button" class="btn small" ${attrs(a)}>${esc(a.label)}</button>`).join('')}</div>`).join('')}</section>`;
+  // Things that slipped have their own card with buttons, so do not say it twice.
+  const all = L.mentor(state).filter((m) => m.id !== 'steady' || !st.missed.length);
+  if (!all.length) return '';
+  return `<section class="mentor"><h2>Your mentor says</h2>${(ui.moreTips ? all : all.slice(0, 1)).map((m) => `<div class="msg ${m.tone}"><p>${esc(m.text)}</p>${m.actions.length ? `<div class="btns">${m.actions.map((a) => `<button type="button" class="btn small" ${attrs(a)}>${esc(a.label)}</button>`).join('')}</div>` : ''}</div>`).join('')}
+    ${all.length > 1 ? `<button type="button" class="link" data-act="more-tips" aria-expanded="${ui.moreTips}">${ui.moreTips ? 'Show less' : `${all.length - 1} more`}</button>` : ''}</section>`;
 }
+
+/** Tasks whose time has passed, settled together in one tap. */
+const slipped = (st) => st.missed.filter((o) => o.n === 1 || o.task.repeat === 'none');
+function missedHtml(st) {
+  const xs = slipped(st); if (!xs.length) return '';
+  const names = xs.slice(0, 3).map((o) => esc(o.task.title)).join(', ');
+  return `<section class="msg missed"><p><strong>Did you do ${xs.length === 1 ? 'this' : 'these'}?</strong> ${names}${xs.length > 3 ? ` and ${xs.length - 3} more` : ''}</p>
+    <div class="btns"><button type="button" class="btn small primary" data-act="missed-done">${xs.length === 1 ? 'Yes, done' : 'Yes, all done'}</button><button type="button" class="btn small" data-act="missed-drop">Not today</button>${xs.length > 1 ? '<button type="button" class="link" data-act="whole">Pick one by one</button>' : ''}</div></section>`;
+}
+function comingUp(st) {
+  const next = st.occs.filter((o) => o.start !== null && !o.done && o.start > st.min).filter((o, i, xs) => xs.findIndex((x) => x.id === o.id) === i).slice(0, 4), any = st.anytime.slice(0, 4);
+  return `${next.length ? `<ol class="line">${next.map((o) => rowHtml(o, st)).join('')}</ol>` : '<p class="hint">Nothing else has a set time today.</p>'}
+    ${any.length ? `<h3>Any time</h3><ul class="line loose">${any.map((o) => rowHtml(o, st)).join('')}</ul>` : ''}`;
+}
+
+/* ---------- first-time setup ----------
+   What someone wants comes first, then their hours, then a ready-made plan they can change. */
+function newSetup(again) {
+  const s = state.settings;
+  return { step: 1, again, name: s.name, wake: s.wake, bed: s.bed, cycleOn: s.cycleOn, remind: true, lines: '', own: [], rows: null,
+    areas: new Set(again ? L.areasOf(s).filter((a) => !a.own && !a.hidden).map((a) => a.id) : []) };
+}
+const setupSettings = (u) => ({ ...state.settings, name: u.name.trim(), wake: u.wake, bed: u.bed, cycleOn: u.cycleOn });
+const SPAN = { daily: 'Every day', weekdays: 'Weekdays', weekends: 'Weekends', sat: 'Saturdays', sun: 'Sundays' };
+const SPAN_DAYS = { weekdays: [1, 2, 3, 4, 5], weekends: [6, 0], sat: [6], sun: [0] };
+const spanOf = (t) => (t.repeat === 'daily' ? 'daily' : Object.keys(SPAN_DAYS).find((k) => SPAN_DAYS[k].join() === t.days.join()));
+/** Keep what has been filled in, because every step redraws the page. */
+function readSetup() {
+  const f = $('form.welcome'), u = ui.setup; if (!f || !u) return;
+  const e = f.elements;
+  if (u.step === 1) u.areas = new Set($$('input[name=area]:checked', f).map((x) => x.value));
+  if (u.step === 2) Object.assign(u, { name: e.name.value, wake: e.wake.value, bed: e.bed.value });
+  if (u.step === 3) {
+    Object.assign(u, { lines: e.own.value, remind: e.remind ? e.remind.checked : false, cycleOn: e.cycleOn.checked });
+    u.rows.forEach((r, i) => {
+      r.on = e[`on${i}`].checked; const v = e[`span${i}`].value;
+      r.task.repeat = v === 'daily' ? 'daily' : 'weekly'; r.task.days = SPAN_DAYS[v] || [];
+      if (e[`time${i}`]?.value) r.task.times = [e[`time${i}`].value];
+    });
+  }
+}
+function setupHtml() {
+  const u = (ui.setup ||= newSetup(false)), s = state.settings;
+  const body = {
+    1: () => `<h1>What do you want help with?</h1><p>Pick only what matters to you. BEVY hides the rest, so there is less to look at.</p>
+      <fieldset class="pick"><legend class="vh">Areas of life</legend>${L.areasOf(s).filter((a) => !a.own && a.id !== 'personal').map((a) => `<label class="cat-${a.id}"><input type="checkbox" name="area" value="${a.id}"${u.areas.has(a.id) ? ' checked' : ''}><span><i></i>${esc(a.name)}</span></label>`).join('')}
+        ${[...L.areasOf(s).filter((a) => a.own).map((a) => `<span class="mine cat-${a.id}"><i></i>${esc(a.name)}</span>`), ...u.own.map((n, i) => `<span class="mine"><i></i>${esc(n)}<button type="button" data-act="own-del" data-n="${i}" aria-label="Remove ${esc(n)}">${icon('x')}</button></span>`)].join('')}</fieldset>
+      <div class="own"><label for="own-area">Something else? Add your own</label><div class="add"><input id="own-area" maxlength="30" placeholder="Garden, music, prayer" enterkeyhint="done"><button type="button" class="btn" data-act="own-add">Add</button></div></div>
+      <div class="btns"><button class="btn primary big">Next</button>${u.again ? '' : '<button type="button" class="link" data-act="setup-basics">Not sure? Start with the basics</button>'}</div>`,
+    2: () => `<h1>When does your day run?</h1><p>BEVY fits everything between these two times.</p>
+      <div class="fields"><div class="pair"><label>I wake up at <input type="time" name="wake" value="${u.wake}" required></label><label>I go to bed at <input type="time" name="bed" value="${u.bed}" required></label></div>
+      <label>What should I call you? <input name="name" maxlength="40" value="${esc(u.name)}" autocomplete="given-name"></label></div>
+      <div class="btns"><button class="btn primary big">Next</button><button type="button" class="link" data-act="setup-back">Back</button></div>`,
+    3: () => `<h1>${u.rows.length ? 'Your plan is ready' : 'Anything to add?'}</h1><p>${u.rows.length ? 'Change a time or untick what you do not want. You can change all of it later.' : 'Everything you chose is already in your plan.'}</p>
+      ${u.rows.length ? `<ul class="plan-rows">${u.rows.map(({ on, task: t }, i) => `<li class="cat-${t.own ? 'personal' : t.cat}"><label><input type="checkbox" name="on${i}"${on ? ' checked' : ''}><span>${esc(t.title)}</span></label>
+        <div>${t.times.length > 1 ? `<span class="hint">${plural(t.times.length, 'time')} a day</span>` : `<input type="time" name="time${i}" value="${t.times[0]}" aria-label="Time for ${esc(t.title)}" required>`}
+        <select name="span${i}" aria-label="Days for ${esc(t.title)}">${Object.entries(SPAN).map(([k, v]) => `<option value="${k}"${k === spanOf(t) ? ' selected' : ''}>${v}</option>`).join('')}</select></div></li>`).join('')}</ul>` : ''}
+      <label class="own">Add more in your own words, one per line <textarea name="own" rows="2" maxlength="2000" placeholder="Practise guitar daily 7pm for 30m">${esc(u.lines)}</textarea></label>
+      <div>${s.notify ? '' : `<label class="check"><input type="checkbox" name="remind"${u.remind ? ' checked' : ''}> Remind me when it is time</label>`}
+      <label class="check"><input type="checkbox" name="cycleOn"${u.cycleOn ? ' checked' : ''}> Track my menstrual cycle</label></div>
+      <div class="btns"><button class="btn primary big">${u.again ? 'Save my BEVY' : 'Start my day'}</button><button type="button" class="link" data-act="setup-back">Back</button></div>`,
+  }[u.step]();
+  return `<form class="welcome" data-form="welcome">${u.again ? '<button type="button" class="link" data-act="setup-close">Close without changes</button>'
+    : u.step === 1 ? `<div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div>${!native && /Android/.test(navigator.userAgent) ? `<a class="btn" href="${APK}">Get the Android app</a>` : ''}` : ''}
+    <p class="steps-at">Step ${u.step} of 3</p>${body}${u.step === 1 && !u.again ? `<p class="hint">Everything you enter stays ${native ? 'on this phone' : 'in this browser'}. There is no account and nothing is uploaded.</p>` : ''}</form>`;
+}
+const goSetup = (step) => { ui.setup.step = step; render(); scrollTo(0, 0); $('#main').focus({ preventScroll: true }); };
 
 /* ---------- the visual map ----------
    Positions are worked out here from fixed row heights, so labels can never land on
@@ -247,7 +318,7 @@ const views = {
     const st = L.dayStatus(state);
     const h = new Date().getHours();
     const hi = `${h >= 4 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening'}${state.settings.name ? `, ${esc(state.settings.name)}` : ''}`;
-    const habits = st.occs.filter((o) => o.n > 1);
+    const whole = ui.whole, habits = whole ? st.occs.filter((o) => o.n > 1) : [];
     const tally = [...new Set(habits.map((o) => o.task))].map((t) => {
       const mine = habits.filter((o) => o.task === t);
       const next = mine.find((o) => !o.done && o.start >= st.min - 15);
@@ -255,15 +326,19 @@ const views = {
       <div class="pips">${mine.map((o) => `<button type="button" data-act="toggle" data-id="${t.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(t.title)} at ${L.fmtTime(o.start)}"></button>`).join('')}</div><button type="button" class="link" data-act="times" data-id="${t.id}">Choose my times</button></li>`;
     }).join('');
     const left = state.groceries.filter((g) => !g.done);
+    const { bed } = L.dayShape(state.settings), picks = st.min < bed - 30 ? L.quickPicks(state, st.date) : [];
     return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
       <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
-      ${!state.settings.notify && !state.settings.notifyAsked ? `<section class="ask">${icon('bell')}<p><strong>Want a nudge when it is time?</strong> Bevy can remind you to drink water, study and more.</p><div class="btns"><button type="button" class="btn primary small" data-act="notify">Turn on reminders</button><button type="button" class="link" data-act="notify-no">Not now</button></div></section>` : ''}
-      ${ribbon(st)}
-      ${quickForm()}
-      <div class="cols"><div class="side">${nowCard(st)}${mentorHtml()}
+      <div class="today"><div class="t-now">${nowCard(st)}${missedHtml(st)}</div>
+      <section class="plan t-main">${quickForm()}
+        ${picks.length ? `<div class="picks" role="group" aria-label="Add with one tap">${picks.map((p) => `<button type="button" class="cat-${p.cat}" data-act="pick" data-title="${esc(p.title)}">${icon('plus')}${esc(p.title)}</button>`).join('')}</div>` : ''}
+        <div class="sub"><h2>${whole ? 'My whole day' : 'Coming up'}</h2><button type="button" class="link" data-act="whole" aria-expanded="${whole}">${whole ? 'Show less' : 'See my whole day'}</button></div>
+        ${whole ? `${ribbon(st)}${timeline(st.date)}` : comingUp(st)}</section>
+      <div class="t-tips">${mentorHtml(st)}
         ${tally ? `<section class="habits"><h2>Through the day</h2><ul>${tally}</ul></section>` : ''}
-        ${left.length ? `<section class="desk"><h2>To buy</h2><p>${left.slice(0, 6).map((g) => esc(g.name)).join(', ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''}. <a href="#groceries">Open list</a></p></section>` : ''}
-      </div><section class="plan" aria-labelledby="map-h"><h2 id="map-h">Today’s map</h2>${timeline(st.date)}</section></div>`;
+        ${left.length ? `<section><h2>To buy</h2><p>${left.slice(0, 6).map((g) => esc(g.name)).join(', ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''}. <a href="#groceries">Open list</a></p></section>` : ''}
+        ${!state.settings.notify && !state.settings.notifyAsked ? `<section class="ask">${icon('bell')}<p><strong>Want a nudge when it is time?</strong></p><div class="btns"><button type="button" class="btn primary small" data-act="notify">Turn on reminders</button><button type="button" class="link" data-act="notify-no">Not now</button></div></section>` : ''}
+      </div></div>`;
   },
 
   map() {
@@ -361,7 +436,7 @@ const views = {
 
   settings() {
     const s = state.settings;
-    return `<header class="head"><h1>Settings</h1></header><div class="well">
+    return `<header class="head"><h1>Settings</h1><div class="btns"><button type="button" class="btn primary" data-act="setup-again">Personalise BEVY again</button></div></header><div class="well">
       <section class="block"><h2>You and your day</h2><form data-form="settings" class="fields">
         <label>Name <input name="name" maxlength="40" value="${esc(s.name)}"></label>
         <div class="pair"><label>Wake up <input type="time" name="wake" value="${s.wake}" required></label><label>Bedtime <input type="time" name="bed" value="${s.bed}" required></label></div>
@@ -385,17 +460,7 @@ const views = {
         <input type="file" id="restore-file" accept=".json,application/json" hidden></section></div>`;
   },
 
-  welcome() {
-    return `<form class="welcome" data-form="welcome"><div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div>${!native && /Android/.test(navigator.userAgent) ? `<a class="btn" href="${APK}">Get the Android app</a>` : ''}<h1>Let’s map your day</h1>
-      <p>Tell me when your day starts and ends. I will place your routines, and you can change any of them later.</p>
-      <div class="fields"><label>What should I call you? <input name="name" maxlength="40" autocomplete="given-name"></label>
-      <div class="pair"><label>I wake up at <input type="time" name="wake" value="06:30" required></label><label>I go to bed at <input type="time" name="bed" value="22:30" required></label></div></div>
-      <fieldset><legend>Put these on my map</legend>${L.PRESETS.map((p) => `<label class="check"><input type="checkbox" name="preset" value="${p.id}"${p.on ? ' checked' : ''}> ${p.label}</label>`).join('')}</fieldset>
-      <label class="own">Add anything else of your own, one per line <textarea name="own" rows="3" maxlength="2000" placeholder="Practise guitar daily 7pm for 30m&#10;Water the plants every Sunday 8am"></textarea></label>
-      <label class="check"><input type="checkbox" name="cycleOn"> Track my menstrual cycle too</label>
-      <p class="hint">Everything you enter stays ${native ? 'on this phone' : 'in this browser'}. There is no account and nothing is uploaded.</p>
-      <button class="btn primary big">Make my map</button></form>`;
-  },
+  welcome: setupHtml,
 };
 
 /** Seven bars with a dashed line across. Each day: {date, min}, min null when unknown. */
@@ -450,14 +515,16 @@ function render() {
   const s = state.settings;
   document.documentElement.dataset.theme = s.theme === 'auto' ? (darkMq.matches ? 'dark' : 'light') : s.theme;
   native?.SystemBars?.setStyle({ style: document.documentElement.dataset.theme === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {});
-  const view = s.ready ? ui.view : 'welcome';
+  const setup = !s.ready || !!ui.setup, view = setup ? 'welcome' : ui.view;
+  // Someone who does not want groceries should not carry the tab around, unless it still holds a list.
+  const nav = NAV.filter(([k]) => k !== 'groceries' || k === view || state.groceries.length || !s.hiddenAreas.includes('grocery'));
   $('#area-tints').textContent = s.areas.map((a) => `.cat-${a.id}{--c:var(--${a.tint})}`).join('');
   // Redrawing replaces the elements, so remember what had focus and hand it back.
   const f = document.activeElement;
   const sel = f && $('#main').contains(f) ? (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? ['act', 'id', 'key', 'date', 'n'].filter((k) => f.dataset[k]).map((k) => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : null) : null;
-  document.body.classList.toggle('no-nav', !s.ready);
-  $('#nav').innerHTML = s.ready ? `<p class="brand"><img src="icons/icon-192.png" alt="" width="36" height="36"> BEVY</p>${NAV.map(([k, v]) => `<a href="#${k}"${k === view ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
-  $('#main').innerHTML = `${s.ready ? `<a class="gear" href="#settings" aria-label="Settings"${view === 'settings' ? ' aria-current="page"' : ''}>${icon('settings')}</a>` : ''}${views[view]()}`;
+  document.body.classList.toggle('no-nav', setup);
+  $('#nav').innerHTML = !setup ? `<p class="brand"><img src="icons/icon-192.png" alt="" width="36" height="36"> BEVY</p>${nav.map(([k, v]) => `<a href="#${k}"${k === view ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
+  $('#main').innerHTML = `${!setup ? `<a class="gear" href="#settings" aria-label="Settings"${view === 'settings' ? ' aria-current="page"' : ''}>${icon('settings')}</a>` : ''}${views[view]()}`;
   document.title = view === 'today' || view === 'welcome' ? 'Bevy' : `${NAV.find(([k]) => k === view)[1]} | Bevy`;
   if (sel) $('#main').querySelector(sel)?.focus({ preventScroll: true });
 }
@@ -599,6 +666,32 @@ const acts = {
     commit(() => L.removeArea(state, d.id), own && n ? `Removed. ${plural(n, 'task')} moved to ${L.areaName(state.settings, 'personal')}.` : n ? 'Removed from your choices. Its tasks are still on your map.' : 'Removed.');
     dlg.close();
   },
+  whole() { ui.whole = !ui.whole; render(); },
+  'more-tips'() { ui.moreTips = !ui.moreTips; render(); },
+  pick(d) {
+    const st = L.dayStatus(state), p = L.quickPicks(state, st.date).find((x) => x.title === d.title); if (!p) return;
+    const slot = L.findSlot(state, st.date, p.dur, st.min + 5);
+    commit(() => state.tasks.push(L.newTask({ ...p, date: st.date, times: slot ? [slot] : [] })), slot ? `${p.title}: today at ${L.fmtTime(slot)}.` : `${p.title}: added for any time today.`);
+  },
+  'missed-done'() { const xs = slipped(L.dayStatus(state)); commit(() => xs.forEach((o) => { o.task.done[o.key] = true; }), `${plural(xs.length, 'task')} done.`); },
+  'missed-drop'() {
+    const xs = slipped(L.dayStatus(state)).sort((a, b) => b.i - a.i), once = xs.filter((o) => o.task.repeat === 'none').length;
+    commit(() => xs.forEach((o) => { if (o.task.repeat === 'none') toTomorrow(o); else o.task.skip[o.date] = true; }), once ? `Cleared. ${plural(once, 'one-time task')} moved to tomorrow.` : 'Cleared for today.');
+  },
+  'sleep-usual'() { const s = state.settings; commit(() => { state.sleep[today()] = { bed: s.bed, wake: s.wake, q: 2 }; }, 'Sleep logged.'); },
+  'setup-again'() { ui.setup = newSetup(true); goSetup(1); },
+  'setup-close'() { ui.setup = null; render(); scrollTo(0, 0); },
+  'setup-back'() { readSetup(); goSetup(ui.setup.step - 1); },
+  'setup-basics'() { ui.setup.areas = new Set(['home', 'food', 'grocery', 'work', 'health']); goSetup(2); },
+  'own-add'() {
+    const i = $('#own-area'), name = i.value.trim(); if (!name) { i.focus(); return; }
+    const same = L.findArea(state.settings, name);
+    readSetup();
+    if (same && !same.own) { if (same.id !== 'personal') ui.setup.areas.add(same.id); }
+    else if (!same && !ui.setup.own.some((n) => n.toLowerCase() === name.toLowerCase())) ui.setup.own.push(name);
+    render(); const n = $('#own-area'); n.value = ''; n.focus();
+  },
+  'own-del'(d) { readSetup(); ui.setup.own.splice(+d.n, 1); render(); },
   earlier() { ui.showEarlier = !ui.showEarlier; render(); },
   toggle(d) {
     const t = findTask(d.id); if (!t) return;
@@ -853,20 +946,42 @@ const forms = {
       cycleOn: fd.has('cycleOn'), cycleLen: +fd.get('cycleLen'), periodLen: +fd.get('periodLen'),
     }), 'Settings saved.');
   },
-  welcome(f, fd) {
-    if (fd.get('wake') === fd.get('bed')) { toast('Wake up and bedtime cannot be the same.'); return; }
+  welcome() {
+    const u = ui.setup;
+    if (u.step === 1 && $('#own-area').value.trim()) { acts['own-add'](); return; } // Enter in that box adds it
+    readSetup();
+    if (u.step === 1) {
+      if (!u.areas.size && !u.own.length) { toast('Pick at least one thing, or start with the basics.'); return; }
+      goSetup(2); return;
+    }
+    if (u.step === 2) {
+      if (u.wake === u.bed) { toast('Wake up and bedtime cannot be the same.'); return; }
+      const key = JSON.stringify([u.wake, u.bed, [...u.areas].sort(), u.own]);
+      // Going back and forth keeps changed times, unless the answers behind them changed.
+      if (u.key !== key) { u.key = key; u.rows = L.routinesFor(state, [...u.areas], u.own, setupSettings(u), today()).map((task) => ({ on: true, task })); }
+      goSetup(3); return;
+    }
+    const fresh = [];
     commit(() => {
-      Object.assign(state.settings, { name: fd.get('name').trim(), wake: fd.get('wake'), bed: fd.get('bed'), cycleOn: fd.has('cycleOn'), ready: true });
-      state.tasks = L.buildRoutines(fd.getAll('preset'), state.settings, today());
-      for (const line of fd.get('own').split('\n').map((x) => x.trim().slice(0, 160)).filter(Boolean)) {
-        const { dateGiven, ...rest } = L.parseQuick(line, state.settings);
-        state.tasks.push(L.newTask(rest));
+      const s = state.settings;
+      Object.assign(s, setupSettings(u), { ready: true });
+      s.hiddenAreas = Object.keys(L.CATS).filter((c) => c !== 'personal' && !u.areas.has(c));
+      const ids = Object.fromEntries(u.own.map((n) => [n, L.addArea(s, { name: n })]));
+      for (const { on, task: { own, ...t } } of u.rows) if (on) fresh.push({ ...t, cat: own ? ids[own] : t.cat });
+      for (const line of u.lines.split('\n').map((x) => x.trim().slice(0, 160)).filter(Boolean)) {
+        const { dateGiven, ...rest } = L.parseQuick(line, s);
+        fresh.push(L.newTask(rest));
       }
+      state.tasks.push(...fresh);
       // Joining mid-day should not start with a list of failures.
-      const c = L.clock(state.settings);
-      L.occurrences(state, c.date).forEach((o) => { if (o.n === 1 && o.end <= c.min) o.task.skip[c.date] = true; });
-    });
+      const c = L.clock(s);
+      L.occurrences({ ...state, tasks: fresh }, c.date).forEach((o) => { if (o.n === 1 && o.end <= c.min && o.task.repeat !== 'none') o.task.skip[c.date] = true; });
+      ui.setup = null;
+    }, u.again ? 'Your BEVY is updated.' : undefined);
+    if (location.hash && location.hash !== '#today') location.hash = 'today';
     scrollTo(0, 0);
+    if (u.remind && !state.settings.notify) acts.notify().catch(console.error);
+    else if (!u.again) { state.settings.notifyAsked = true; save(); }
     // Ask the browser not to clear this data when it runs low on space.
     navigator.storage?.persist?.().catch(() => {});
   },
@@ -890,6 +1005,7 @@ document.addEventListener('submit', (e) => {
   forms[f.dataset.form](f, new FormData(f));
 });
 document.addEventListener('input', (e) => {
+  if (e.target.form?.dataset.form === 'welcome') readSetup();
   if (e.target.form?.dataset.form === 'times') showTimes();
   if (e.target.id !== 'qa') return;
   const v = e.target.value.trim();
@@ -964,12 +1080,12 @@ async function readScreen() {
   ui.screenAllowed = r.allowed; ui.screenApps = r.apps || [];
   const changed = r.allowed && L.mergeScreen(state, r.days, today());
   if (changed) save();
-  if ((changed || was !== JSON.stringify([ui.screenAllowed, ui.screenApps])) && !dlg.open && ['today', 'wellbeing'].includes(ui.view) && !document.activeElement?.matches?.('#main input, #main select')) render();
+  if ((changed || was !== JSON.stringify([ui.screenAllowed, ui.screenApps])) && !dlg.open && !ui.setup && ['today', 'wellbeing'].includes(ui.view) && !document.activeElement?.matches?.('#main input, #main select')) render();
 }
 async function startNative() {
   const { LocalNotifications: LN, App } = native;
   readScreen().catch(console.error);
-  App.addListener('backButton', () => { if (dlg.open) dlg.close(); else if (ui.view !== 'today') location.hash = 'today'; else App.exitApp(); });
+  App.addListener('backButton', () => { if (dlg.open) dlg.close(); else if (ui.setup?.step > 1) acts['setup-back'](); else if (ui.setup?.again) acts['setup-close'](); else if (ui.view !== 'today') location.hash = 'today'; else App.exitApp(); });
   LN.addListener('localNotificationActionPerformed', (e) => {
     const x = e.notification.extra || {};
     if (e.actionId === 'done' || e.actionId === 'snooze') reminderAct({ act: e.actionId, ...x });
@@ -1005,7 +1121,7 @@ function tick() {
   last = now;
   // Never redraw under someone who is typing or choosing.
   const typing = document.activeElement?.matches?.('#main input, #main select, #main textarea') && (ui.view !== 'today' || document.activeElement.value);
-  if (state.settings.ready && !dlg.open && !typing && ui.view !== 'settings') render();
+  if (state.settings.ready && !ui.setup && !dlg.open && !typing && ui.view !== 'settings') render();
   reminders(before, now);
 }
 setInterval(tick, 5000);
