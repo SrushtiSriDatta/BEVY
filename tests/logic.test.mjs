@@ -155,17 +155,6 @@ test('calendar file: repeats, exceptions, escaping, line length, no cycle data',
   assert.doesNotMatch(text, /period|cycle/i);
   assert.ok(text.split('\r\n').every((l) => Buffer.byteLength(l) <= 75));
 });
-test('starter routines fit without clashes for early birds and night owls', () => {
-  for (const [wake, bed] of [['06:30', '22:30'], ['05:00', '21:00'], ['09:00', '01:00'], ['08:00', '23:59']]) {
-    const s = mk(); Object.assign(s.settings, { wake, bed });
-    s.tasks = L.buildRoutines(L.PRESETS.map((p) => p.id), s.settings, T);
-    for (const d of [T, '2026-12-26']) {
-      const occ = L.occurrences(s, d);
-      assert.equal(L.clashes(occ).length, 0, `${wake} ${d}`);
-      assert.ok(L.loadOf(occ) <= 480);
-    }
-  }
-});
 test('backup round trip, and hostile or broken files are cleaned or refused', () => {
   const s = mk([{ title: 'A', date: T, times: ['10:00'], done: { [`${T}#0`]: true } }], { periods: [T] });
   assert.deepEqual(L.normalize(JSON.parse(JSON.stringify(s))), s);
@@ -261,14 +250,6 @@ test('screen time: limit, average, phone data and advice', () => {
   assert.deepEqual(L.normalize({ settings: {}, tasks: [] }).screen, {});
 });
 
-test('setup suggests only what was chosen, and nothing already planned', () => {
-  const st = L.emptyState(), day = '2026-12-28';
-  const rows = L.routinesFor(st, ['food', 'home'], ['Garden'], st.settings, day);
-  assert.deepEqual(rows.map((t) => t.title), ['Breakfast', 'Lunch', 'Dinner', 'Household work', 'Garden']);
-  assert.equal(rows.at(-1).own, 'Garden');
-  st.tasks = rows.slice(0, 3);
-  assert.deepEqual(L.routinesFor(st, ['food'], [], st.settings, day), []);
-});
 test('one-tap tasks learn from the person and skip what is already planned', () => {
   const st = L.emptyState(), day = '2026-12-28';
   st.settings.hiddenAreas = Object.keys(L.CATS).filter((c) => !['personal', 'home'].includes(c));
@@ -368,17 +349,11 @@ test('a day that is too full says so, and moving an item is respected', () => {
   assert.equal(L.planList(mk(), many, NOW).rows.filter((r) => r.group === 'today').length, 3);
   const late = L.planList(mk(), [L.listItem('laundry this week', S, NOW)], new Date(2026, 11, 25, 22, 0)); assert.equal(late.free, 0); assert.equal(late.rows[0].group, 'week');
 });
-test('who someone is shapes their weekdays without overlaps', () => {
-  for (const who of ['student', 'working', 'both']) for (const [wake, bed] of [['06:30', '22:30'], ['08:30', '00:30'], ['05:00', '21:00'], ['14:00', '05:00']]) {
-    const set = { ...S, who, wake, bed }, tasks = L.routinesFor(mk(), Object.keys(L.CATS), [], set, T), day = L.occurrences({ ...mk(), settings: set, tasks }, '2027-01-04');
-    assert.ok(!tasks.some((t) => t.title === 'Work or classes')); assert.equal(tasks.some((t) => t.title === 'Classes'), who !== 'working'); assert.equal(tasks.some((t) => t.title === 'Work'), who !== 'student');
-    assert.deepEqual(L.clashes(day).map((c) => c.map((o) => `${o.task.title} ${o.time}`)), [], `${who} ${wake}`);
-  }
-});
-test('waiting items and who survive a save, and damaged ones are cleaned', () => {
-  const n = L.normalize({ ...L.emptyState(), settings: { ...S, who: 'student' }, later: [{ id: 'a', title: 'Learn', cat: 'nope', dur: 'x' }, { title: '' }, null] });
-  assert.deepEqual([n.settings.who, n.later], ['student', [{ id: 'a', title: 'Learn', cat: 'personal', dur: 30 }]]);
-  assert.deepEqual([L.normalize({ tasks: [], settings: { who: 'constructor' } }).settings.who, L.normalize({ tasks: [], settings: {} }).later], ['', []]);
+test('waiting items, goals and the story survive a save, and damaged ones are cleaned', () => {
+  const n = L.normalize({ ...L.emptyState(), settings: { ...S }, later: [{ id: 'a', title: 'Learn', cat: 'nope', dur: 'x' }, { title: '' }, null] });
+  assert.deepEqual(n.later, [{ id: 'a', title: 'Learn', cat: 'personal', dur: 30 }]);
+  const m = L.normalize({ tasks: [], settings: { story: { day: 'Up at 7', off: 5 } }, aims: [{ id: 'g', title: 'Learn', cat: 'skill', start: T, target: 13 }, { title: 'no start' }] });
+  assert.deepEqual([m.settings.story, m.aims, m.later], [{ day: 'Up at 7', off: '5', month: '' }, [{ id: 'g', title: 'Learn', cat: 'skill', start: T, target: 13, reached: null }], []]);
 });
 
 test('the 24 hours of a day add up', () => {
@@ -447,10 +422,6 @@ test('saving a rebuilt day keeps the history and starts changes today', () => {
   assert.deepEqual(L.occurrences(st, T).map((o) => [o.task.title, o.time, o.done]), [['Study', '20:00', true], ['Once', null, false], ['Sing', null, false]]);
   assert.deepEqual(L.dayBlocks(st, T).map((b) => b.title), ['Long walk', 'Study', 'Sing']);
   assert.equal(L.applyDay(st, L.dayBlocks(st, T), T).length, 0); // saving without changes does nothing
-});
-test('ideas follow the areas someone picked', () => {
-  const xs = L.ideasFor(['food', 'study'], ['Garden'], [{ title: 'lunch' }], 'student').map((x) => x.title);
-  assert.deepEqual(xs.slice(0, 3), ['Garden', 'Classes', 'Study']); assert.ok(!xs.includes('Lunch') && !xs.includes('Work') && xs.includes('Rest'));
 });
 test('an old groceries list is kept as something to plan, and old tasks move to Household', () => {
   const raw = { settings: {}, tasks: [{ title: 'Buy groceries', cat: 'grocery', date: T }], groceries: [{ id: 'a', name: 'Rice' }, { id: 'b', name: 'Milk', done: true }, { id: 'c', name: 'Tea' }] };

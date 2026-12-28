@@ -38,7 +38,7 @@ export function removeArea(state, id) {
   const s = state.settings;
   if (CATS[id]) { if (id !== 'personal' && !s.hiddenAreas.includes(id)) s.hiddenAreas.push(id); return; }
   s.areas = s.areas.filter((a) => a.id !== id);
-  for (const x of [...state.tasks, ...state.goals, ...(state.later || [])]) if (x.cat === id) x.cat = 'personal';
+  for (const x of [...state.tasks, ...state.goals, ...(state.aims || []), ...(state.later || [])]) if (x.cat === id) x.cat = 'personal';
 }
 export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -430,6 +430,7 @@ function recapOf(state, from, end, today) {
     wins: Object.entries(state.reviews).filter(([d, r]) => within(d) && r.win).sort().map(([date, r]) => ({ date, text: r.win })),
   };
 }
+export const weekRecap = (state, monday, today) => ({ week: monday, ...recapOf(state, monday, addDays(monday, 6), today) });
 export const monthRecap = (state, month, today) => ({ month, ...recapOf(state, `${month}-01`, monthEnd(month), today) });
 export function yearRecap(state, year, today) {
   const r = recapOf(state, `${year}-01-01`, `${year}-12-31`, today);
@@ -785,84 +786,6 @@ export function mentor(state, now = new Date()) {
   return msgs.slice(0, 3);
 }
 
-/* ---------- first-run routines ---------- */
-export const PRESETS = [
-  { id: 'water', label: 'Drink water every 2 hours', title: 'Drink water', cat: 'health', dur: 5, every: 120, on: true },
-  { id: 'meals', label: 'Breakfast, lunch and dinner', on: true, multi: [['Breakfast', 60, 30], ['Lunch', 390, 45], ['Dinner', 810, 45]], cat: 'food' },
-  { id: 'potd', label: 'Problem of the day (POTD)', title: 'Solve POTD', cat: 'potd', dur: 45, at: 120, on: true },
-  { id: 'work', label: 'Work or classes, weekdays', title: 'Work or classes', cat: 'work', dur: 180, at: 180, days: [1, 2, 3, 4, 5], on: true },
-  { id: 'study', label: 'Study', title: 'Study', cat: 'study', dur: 90, at: 480, on: true },
-  { id: 'skill', label: 'Learn a new skill, weekdays', title: 'Learn a new skill', cat: 'skill', dur: 45, at: 600, days: [1, 2, 3, 4, 5], on: true },
-  { id: 'job', label: 'Job applications, weekdays', title: 'Job applications', cat: 'job', dur: 45, at: 660, days: [1, 2, 3, 4, 5], on: true },
-  { id: 'home', label: 'Household work', title: 'Household work', cat: 'home', dur: 30, at: 720, on: true },
-  { id: 'walk', label: 'Walk or exercise', title: 'Walk or exercise', cat: 'health', dur: 30, at: 765, on: false },
-];
-export function buildRoutines(ids, settings, today) {
-  const { wake, bed, awake } = dayShape(settings);
-  const scale = Math.min(1, awake / 960);
-  const at = (off) => toTime(Math.min(wake + Math.round((off * scale) / 15) * 15, bed - 60));
-  const out = [];
-  for (const p of PRESETS.filter((x) => ids.includes(x.id))) {
-    const base = { cat: p.cat, date: today, repeat: p.days ? 'weekly' : 'daily', days: p.days || [] };
-    if (p.multi) p.multi.forEach(([title, off, dur]) => out.push(newTask({ ...base, title, dur, times: [at(off)] })));
-    else if (p.every) {
-      const times = [];
-      for (let x = wake; x <= bed - 60; x += p.every) times.push(toTime(x));
-      out.push(newTask({ ...base, title: p.title, dur: p.dur, times }));
-    } else out.push(newTask({ ...base, title: p.title, dur: p.dur, times: [at(p.at)] }));
-  }
-  return out;
-}
-
-/** Who someone is decides which areas are ticked first and what their weekdays are built around. */
-export const WHO = {
-  student: { name: 'College student', areas: ['study', 'food', 'health', 'home'] },
-  working: { name: 'Working', areas: ['work', 'food', 'health', 'home'] },
-  both: { name: 'Studying and working', areas: ['study', 'work', 'food', 'health', 'home'] },
-  other: { name: 'Something else', areas: [] },
-};
-/** Put classes or work hours into the week, then move other routines out of their way. */
-function fitLife(tasks, areaIds, settings, today, have) {
-  const { who } = settings, { wake } = dayShape(settings);
-  if (!who || who === 'other' || have.has('work or classes')) return tasks;
-  const start = wake < 600 ? Math.max(540, wake + 90) : wake + 120;
-  const block = (title, cat, at) => newTask({ title, cat, dur: 240, date: today, repeat: 'weekly', days: [1, 2, 3, 4, 5], times: [toTime(at)] });
-  const study = who !== 'working' && areaIds.includes('study'), work = who !== 'student' && areaIds.includes('work');
-  const main = [study && block('Classes', 'study', start), work && !study && block('Work', 'work', start), work && block(study ? 'Work' : 'Work after lunch', 'work', start + 300)].filter(Boolean);
-  const rest = tasks.filter((t) => t.title !== 'Work or classes');
-  if (!main.length) return rest;
-  const day = addDays(mondayOf(today), 7), placed = [...main];
-  for (const t of rest) {
-    if (t.title === 'Lunch') t.times = [toTime(start + 240)];
-    else if (t.times.length === 1 && occursOn(t, day)) {
-      const at = dayMin(t.times[0], settings), st = { settings, tasks: placed };
-      const hit = occurrences(st, day).some((o) => !o.quick && o.start < at + t.dur && o.end > at);
-      if (hit) {
-        // Move it, shorten it if it must be, and leave it out when the day has no room at all.
-        let time = null;
-        for (const dur of [t.dur, 45, 30].filter((x) => x <= t.dur)) if ((time = findSlot(st, day, dur, at) || findSlot(st, day, dur))) { t.dur = dur; break; }
-        if (!time) continue;
-        t.times = [time];
-      }
-    }
-    placed.push(t);
-  }
-  return placed.sort((a, b) => dayMin(a.times[0], settings) - dayMin(b.times[0], settings));
-}
-
-/** Suggested routines for the areas someone chose, plus one for each area they named themselves.
-    Leaves out anything already in their plan. `own` marks a task whose area does not exist yet. */
-export function routinesFor(state, areaIds, own, settings, today) {
-  const have = new Set(state.tasks.filter((t) => t.repeat !== 'none' && (!t.until || t.until >= today)).map((t) => t.title.toLowerCase()));
-  const out = fitLife(buildRoutines(PRESETS.filter((p) => areaIds.includes(p.cat)).map((p) => p.id), settings, today), areaIds, settings, today, have).filter((t) => !have.has(t.title.toLowerCase()));
-  for (const name of own) {
-    if (have.has(name.toLowerCase())) continue;
-    const slot = findSlot({ ...state, settings, tasks: [...state.tasks, ...out] }, today, 30, dayMin('17:00', settings)) || '17:00';
-    out.push({ ...newTask({ title: name, date: today, repeat: 'daily', times: [slot] }), own: name });
-  }
-  return out;
-}
-
 /* ---------- sort my list ----------
    Everything on someone's mind goes in; a day that fits comes out. Deadlines decide the order,
    free time decides how much, and whatever has no date may wait. */
@@ -979,22 +902,9 @@ export function planResult(plan) {
    {id, title, cat, times, dur, days}. No times means any time that day. */
 export const ROUTINES = { same: 'The same every day', split: 'Weekends are different', change: 'My days keep changing' };
 export const ALL_DAYS = [1, 2, 3, 4, 5, 6, 0];
-/** Ideas to tap, from the areas someone picked. Only names and usual lengths; the person decides when. */
-const IDEAS = {
-  study: [['Classes', 240], ['Study', 90], ['Homework', 60]], work: [['Work', 480], ['Travel to work', 30], ['Side project', 60]],
-  food: [['Breakfast', 30], ['Lunch', 45], ['Dinner', 45], ['Cook', 45]], home: [['Household work', 45], ['Laundry', 30], ['Buy groceries', 60]],
-  health: [['Exercise', 30], ['Walk', 30], ['Nap', 60], ['Drink water', 5]], skill: [['Practise a skill', 45]], job: [['Apply for jobs', 45]], potd: [['Solve POTD', 45]],
-  personal: [['Family time', 60], ['Rest', 60]],
-};
-export function ideasFor(areas, own, blocks, who) {
-  const have = new Set(blocks.map((b) => b.title.toLowerCase())), first = WHO[who]?.areas || [];
-  const rank = (a) => (first.includes(a) ? first.indexOf(a) : 99);
-  return [...own.map((n) => ({ title: n, dur: 30, cat: `own:${n}` })),
-    ...[...[...areas].sort((a, b) => rank(a) - rank(b)), 'personal'].flatMap((cat) => (IDEAS[cat] || []).map(([title, dur]) => ({ title, dur, cat })))].filter((x) => !have.has(x.title.toLowerCase()));
-}
 const routinesNow = (state, today) => state.tasks.filter((t) => t.repeat !== 'none' && (!t.until || t.until >= today));
 const daysOf = (t) => (t.repeat === 'daily' ? [...ALL_DAYS] : ALL_DAYS.filter((d) => t.days.includes(d)));
-export const toBlock = (t) => ({ id: t.id, title: t.title, cat: t.own ? `own:${t.own}` : t.cat, times: [...t.times], dur: t.dur, days: daysOf(t) });
+export const toBlock = (t) => ({ id: t.id, title: t.title, cat: t.cat, times: [...t.times], dur: t.dur, days: daysOf(t) });
 export const dayBlocks = (state, today) => routinesNow(state, today).map(toBlock);
 /** One day view from wake up to bedtime: blocks in order, with the open time between them and what overlaps. */
 export function dayRows(blocks, settings, days) {
@@ -1010,6 +920,16 @@ export function dayRows(blocks, settings, days) {
   if (bed - at >= 15) rows.push({ gap: bed - at, start: at, end: bed });
   return { rows, loose: mine.filter((b) => b.times.length !== 1), filled, awake: bed - wake };
 }
+/** What was ticked on one day: each thing once, with how often, and the planned minutes behind it. */
+export function doneOn(state, date) {
+  const items = new Map(); let n = 0, min = 0;
+  for (const o of occurrences(state, date)) {
+    if (!o.done) continue;
+    const x = items.get(o.task) || { title: o.task.title, cat: o.task.cat, n: 0 };
+    x.n++; n++; items.set(o.task, x); if (o.task.dur > QUICK_MIN) min += o.task.dur;
+  }
+  return { items: [...items.values()], n, min };
+}
 /** The same block on weekdays and weekends is one routine, not two. */
 export function joinBlocks(blocks) {
   const out = [];
@@ -1024,7 +944,7 @@ export const dropDays = (blocks, i, days) => blocks.flatMap((b, j) => { const le
 /** Save the day someone built. What they did before stays in their history. Returns the new tasks. */
 export function applyDay(state, blocks, today) {
   const fresh = [], same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const add = (b, x = {}) => { const t = newTask({ title: b.title, cat: b.cat, dur: b.dur, times: b.times, date: today, repeat: b.days.length === 7 ? 'daily' : 'weekly', days: b.days.length === 7 ? [] : b.days, ...x }); fresh.push(t); return t; };
+  const add = (b, x = {}) => { const t = newTask({ title: b.title, cat: b.cat, dur: b.dur, times: b.times, date: today, repeat: b.days.length === 7 ? 'daily' : 'weekly', days: b.days.length === 7 ? [] : b.days, goalId: b.aim || null, ...x }); fresh.push(t); return t; };
   const old = new Map(routinesNow(state, today).map((t) => [t.id, t]));
   for (const b of blocks) {
     const t = old.get(b.id);
@@ -1033,7 +953,7 @@ export function applyDay(state, blocks, today) {
     if (same(t.times, b.times) && t.dur === b.dur && same(daysOf(t), b.days)) { t.title = b.title; t.cat = b.cat; continue; }
     // A changed time starts fresh from today, so earlier days keep the shape they really had.
     const done = Object.fromEntries(Object.entries(t.done).filter(([k]) => k.startsWith(today) && +k.slice(11) < Math.max(1, b.times.length)));
-    add(b, { done, star: t.star, note: t.note, remind: t.remind, goalId: t.goalId, until: t.until });
+    add(b, { done, star: t.star, note: t.note, remind: t.remind, goalId: b.aim || t.goalId, until: t.until });
     for (const k of Object.keys(t.done)) if (k.startsWith(today)) delete t.done[k];
     removeTask(state, t.id, today);
   }
@@ -1122,8 +1042,8 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, who: '', cheer: true, win: null, routine: '' };
-export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], sleep: {}, screen: {}, periods: [], reviews: {} });
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, cheer: true, win: null, routine: '' };
+export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, story: { day: '', off: '', month: '' }, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], aims: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
 export function normalize(raw) {
@@ -1155,8 +1075,9 @@ export function normalize(raw) {
       name: str(s.name, 40), wake, bed,
       focusHours: num(s.focusHours, 1, 16, 8), screenLimit: num(s.screenLimit, 30, 960, 180), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
       theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
+      story: { day: str(obj(s.story).day, 3000), off: str(obj(s.story).off, 3000), month: str(obj(s.story).month, 3000) },
       routine: Object.hasOwn(ROUTINES, s.routine) ? s.routine : '',
-      cheer: s.cheer !== false, win: isD(obj(s.win).date) && s.win.title ? { date: s.win.date, title: str(s.win.title, 120), cat: catOk(s.win.cat) } : null, who: Object.hasOwn(WHO, s.who) ? s.who : '',
+      cheer: s.cheer !== false, win: isD(obj(s.win).date) && s.win.title ? { date: s.win.date, title: str(s.win.title, 120), cat: catOk(s.win.cat) } : null,
       recapSeen: /^\d{4}-(0[1-9]|1[0-2])$/.test(s.recapSeen) ? s.recapSeen : null,
       areas, hiddenAreas: Object.keys(CATS).filter((c) => c !== 'personal' && Array.isArray(s.hiddenAreas) && s.hiddenAreas.includes(c)),
     },
@@ -1172,6 +1093,7 @@ export function normalize(raw) {
     }),
     later: [...buy.map((title, i) => ({ id: `buy${i}`, title, cat: 'home', dur: 30 })), ...list(raw.later).filter((x) => x.title)].map((x) => ({ id: idOk(x.id), title: str(x.title, 120), cat: catOk(x.cat), dur: num(x.dur, 1, 720, 30) })),
     goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: catOk(g.cat), week: g.week, target: num(g.target, 1, 50, 1) })),
+    aims: list(raw.aims).filter((a) => isD(a.start) && a.title).map((a) => ({ id: idOk(a.id), title: str(a.title, 120), cat: catOk(a.cat), start: a.start, target: num(a.target, 1, 400, 12), reached: isD(a.reached) ? a.reached : null })),
     sleep: Object.fromEntries(Object.entries(obj(raw.sleep)).filter(([k, v]) => isD(k) && v && isT(v.bed) && isT(v.wake)).map(([k, v]) => [k, { bed: v.bed, wake: v.wake, q: num(v.q, 1, 3, 2) }])),
     screen: Object.fromEntries(Object.entries(obj(raw.screen)).filter(([k, v]) => isD(k) && Number.isFinite(v)).map(([k, v]) => [k, num(v, 0, 1440, 0)])),
     periods: [...new Set((Array.isArray(raw.periods) ? raw.periods : []).filter(isD))].sort(),
