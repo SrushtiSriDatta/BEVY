@@ -478,6 +478,37 @@ export function cheer(state, date) {
     title: n === occs.length && n > 1 ? 'You did everything today!' : before && n > before ? 'Better than yesterday!' : pick(['Look what you did today', 'You showed up today', 'Be proud of today']),
     body: `${what} ${hard ? pick(['It was not an easy day, and you still moved forward. Rest well.', 'Every bit counts. Sleep well, tomorrow is yours.']) : pick(['You gave 100%. Tomorrow, let’s go for 110%!', 'Sleep well. Tomorrow we go one step further.', 'Rest now. Tomorrow you start even stronger.'])}` };
 }
+/* What BEVY says when the last task of the day is ticked: [title, last line], by the area of that task. */
+const WINS = {
+  study: [['Books closed. Boss mode on 📚', 'Even your syllabus is a little scared of you now.'], ['Your notes miss you already 😌', 'Tell them you will be back tomorrow. Now go and relax.'], ['Brain: full. Heart: full 🧠', 'Somewhere, a teacher is smiling and does not know why.']],
+  work: [['Laptop closed. Legend status: open 💼', 'If anyone calls it urgent now, it can meet you tomorrow.'], ['Work is done. You are not at work 🎉', 'Say it slowly. Enjoy it. You earned it.'], ['That is a wrap, boss 😎', 'Your to-do list just asked for a day off.']],
+  home: [['The house just whispered “thank you” 🏠', 'Quick, enjoy it before someone uses a plate.'], ['Home sweet sorted home 🧹', 'The sofa has been waiting for you. Go.'], ['Household hero spotted ✨', 'No cape needed. Maybe a cup of tea.']],
+  food: [['Chef, you may leave the kitchen 👩‍🍳', 'Good food, good day, great you.'], ['Plate empty. List empty 🍽️', 'This is what a full day tastes like.'], ['Dinner is done and so is your list 😋', 'Dessert is not on the plan, but we will not tell anyone.']],
+  grocery: [['Bags in. Feet up 🛒', 'The fridge is full and so is your scorecard.'], ['You bought it all, even the milk 🥛', 'That alone deserves an award.']],
+  health: [['Your body sent a thank-you note 💪', 'It says: same time tomorrow?'], ['Healthy you: 1. Excuses: 0 🏃', 'What a match. What a player.'], ['Look at you, taking care of you 💚', 'That was the most important person on the list.']],
+  skill: [['New skill loading… 🚀', 'Yesterday you could not. Today you can, a little. That is how it starts.'], ['Level up! 🎮', 'Future you is taking notes and clapping.']],
+  job: [['One step closer to “You are hired” 📩', 'Their inbox has no idea how lucky it is.'], ['Somebody is about to get a great teammate 🤝', 'Spoiler: it is you they get.']],
+  potd: [['Problem of the day? What problem 😏', 'It saw you coming and solved itself. Almost.'], ['Bug: 0. You: 1 💻', 'All test cases passed, including today.']],
+  personal: [['List: empty. You: unstoppable 🌟', 'You promised yourself, and you kept it.'], ['Mic drop. Day done 🎤', 'Nothing left to do but be proud.'], ['Who runs this day? You do 👑', 'And the day agrees.']],
+};
+/** Has everything on this day been done? Small habits do not hold it back once the real tasks are finished. */
+export function dayDone(state, date) {
+  const occs = occurrences(state, date), real = occs.filter((o) => !o.quick), need = real.length ? real : occs;
+  return need.length > 0 && need.every((o) => o.done);
+}
+/** The message for finishing the last task. `last` is {date, title, cat}. */
+export function winText(state, last) {
+  const xs = WINS[last.cat] || WINS.personal, day = diffDays('2026-01-01', last.date), [title, line] = xs[((day % xs.length) + xs.length) % xs.length];
+  const occs = occurrences(state, last.date), n = occs.filter((o) => o.done).length, name = state.settings.name ? `, ${state.settings.name}` : '';
+  return { title, body: `You finished “${last.title}”${n > 1 ? `, your last task today. ${n === occs.length ? `All ${n} done` : `That makes ${n} done`}, congrats${name}!` : `. Congrats${name}, that is your whole list!`} ${line}` };
+}
+/** Call after ticking `task`. Returns the message once a day, when nothing is left. */
+export function winNow(state, task, date) {
+  const s = state.settings;
+  if (s.cheer === false || s.win?.date === date || !dayDone(state, date)) return null;
+  s.win = { date, title: task.title, cat: task.cat };
+  return winText(state, s.win);
+}
 export const cheerMin = (settings) => dayShape(settings).bed - 60;
 /** Tonight's message, and one for tomorrow in case the app stays closed until then. */
 export function cheerAlarms(state, now = new Date()) {
@@ -485,6 +516,7 @@ export function cheerAlarms(state, now = new Date()) {
   const { date } = clock(state.settings, now), out = [];
   for (const d of [date, addDays(date, 1)]) {
     if (d === monthEnd(monthOf(d))) continue; // that evening belongs to the monthly recap
+    if (state.settings.win?.date === d && dayDone(state, d)) continue; // already congratulated today
     const at = fromIso(d); at.setHours(0, cheerMin(state.settings), 0, 0);
     if (at > now) out.push({ id: 'cheer', key: '', at, ...(d === date ? cheer(state, d) : { title: 'How did your day go?', body: 'Come and see what you did with your 24 hours.' }) });
   }
@@ -1019,7 +1051,7 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, who: '', cheer: true };
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, who: '', cheer: true, win: null };
 export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], groceries: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
@@ -1048,7 +1080,7 @@ export function normalize(raw) {
       name: str(s.name, 40), wake, bed,
       focusHours: num(s.focusHours, 1, 16, 8), screenLimit: num(s.screenLimit, 30, 960, 180), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
       theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
-      cheer: s.cheer !== false, who: Object.hasOwn(WHO, s.who) ? s.who : '',
+      cheer: s.cheer !== false, win: isD(obj(s.win).date) && s.win.title ? { date: s.win.date, title: str(s.win.title, 120), cat: catOk(s.win.cat) } : null, who: Object.hasOwn(WHO, s.who) ? s.who : '',
       recapSeen: /^\d{4}-(0[1-9]|1[0-2])$/.test(s.recapSeen) ? s.recapSeen : null,
       areas, hiddenAreas: Object.keys(CATS).filter((c) => c !== 'personal' && Array.isArray(s.hiddenAreas) && s.hiddenAreas.includes(c)),
     },

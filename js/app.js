@@ -191,7 +191,7 @@ function nowCard(st) {
 function mentorHtml(st) {
   const attrs = (a) => Object.entries(a).filter(([k]) => k !== 'label').map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
   // Things that slipped have their own card with buttons, so do not say it twice.
-  const all = L.mentor(state).filter((m) => (m.id !== 'steady' || !st.missed.length) && (m.id !== 'review' || !cheerCard(st)));
+  const all = L.mentor(state).filter((m) => (m.id !== 'steady' || !st.missed.length) && (!['review', 'alldone'].includes(m.id) || !cheerCard(st)));
   if (!all.length) return '';
   return `<section class="mentor"><h2>Your mentor says</h2>${(ui.moreTips ? all : all.slice(0, 1)).map((m) => `<div class="msg ${m.tone}"><p>${esc(m.text)}</p>${m.actions.length ? `<div class="btns">${m.actions.map((a) => `<button type="button" class="btn small" ${attrs(a)}>${esc(a.label)}</button>`).join('')}</div>` : ''}</div>`).join('')}
     ${all.length > 1 ? `<button type="button" class="link" data-act="more-tips" aria-expanded="${ui.moreTips}">${ui.moreTips ? 'Show less' : `${all.length - 1} more`}</button>` : ''}</section>`;
@@ -207,6 +207,11 @@ function missedHtml(st) {
 }
 /** In the last hour before bed: what today held, said kindly. */
 function cheerCard(st) {
+  const w = state.settings.win;
+  if (state.settings.cheer !== false && w?.date === st.date && L.dayDone(state, st.date)) {
+    const m = L.winText(state, w);
+    return `<section class="cheer"><h2>${esc(m.title)}</h2><p>${esc(m.body)}</p><div class="btns">${state.reviews[st.date] ? '' : '<button type="button" class="btn small" data-act="open-review">Close my day</button>'}<a class="link" href="#map">See my 24 hours</a></div></section>`;
+  }
   if (state.settings.cheer === false || st.min < L.cheerMin(state.settings) || state.reviews[st.date] || !st.occs.length) return '';
   const c = L.cheer(state, st.date);
   return `<section class="cheer"><h2>${esc(c.title)}</h2><p>${esc(c.body)}</p><div class="btns"><button type="button" class="btn small" data-act="open-review">Close my day</button><a class="link" href="#map">See my 24 hours</a></div></section>`;
@@ -524,7 +529,7 @@ const views = {
       <section class="block"><h2>Reminders</h2>
         <p>${s.notify && native ? 'Reminders are on. Each one has buttons for Done and In 10 minutes.' : s.notify ? ('Notification' in window && Notification.permission === 'granted' && !native ? 'Reminders are on. They arrive while Bevy is open, even if you are looking at another tab.' : 'Reminders are on, but this browser is not allowing pop-ups, so they only show inside Bevy. Allow notifications for this site in your browser settings, then send a test.') : 'Get a message at the start of each task, with buttons for Done and Remind me in 10 minutes.'}</p>
         <div class="btns"><button type="button" class="btn${s.notify ? '' : ' primary'}" data-act="notify">${s.notify ? 'Turn off reminders' : 'Turn on reminders'}</button>${s.notify ? '<button type="button" class="btn" data-act="notify-test">Send a test</button>' : ''}<button type="button" class="btn" data-act="water">Water times</button></div>
-        <label class="check"><input type="checkbox" id="cheer-on"${s.cheer !== false ? ' checked' : ''}> Send me a kind word an hour before bed</label>
+        <label class="check"><input type="checkbox" id="cheer-on"${s.cheer !== false ? ' checked' : ''}> Send me happy messages when I finish my day</label>
         ${native ? '<p class="hint">Your phone holds the next two weeks of reminders, so they ring even when BEVY is closed. Opening BEVY tops them up.</p>' : `<h3>When Bevy is closed</h3><p>Browsers stop web apps once they are closed, so let your phone’s calendar do the ringing. Download the file, then add it to your calendar.</p>
         <button type="button" class="btn" data-act="ics">Download calendar file</button>
         <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Bevy and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Bevy calendar and import a fresh file.</li></ul>`}</section>
@@ -818,7 +823,7 @@ const acts = {
     const slot = L.findSlot(state, st.date, p.dur, st.min + 5);
     commit(() => state.tasks.push(L.newTask({ ...p, date: st.date, times: slot ? [slot] : [] })), slot ? `${p.title}: today at ${L.fmtTime(slot)}.` : `${p.title}: added for any time today.`);
   },
-  'missed-done'() { const xs = slipped(L.dayStatus(state)); commit(() => xs.forEach((o) => { o.task.done[o.key] = true; }), `${plural(xs.length, 'task')} done.`); },
+  'missed-done'() { const xs = slipped(L.dayStatus(state)); let win; commit(() => { xs.forEach((o) => { o.task.done[o.key] = true; }); win = L.winNow(state, xs.at(-1).task, today()); }, `${plural(xs.length, 'task')} done.`); celebrate(win); },
   'missed-drop'() {
     const xs = slipped(L.dayStatus(state)).sort((a, b) => b.i - a.i), once = xs.filter((o) => o.task.repeat === 'none').length;
     commit(() => xs.forEach((o) => { if (o.task.repeat === 'none') toTomorrow(o); else o.task.skip[o.date] = true; }), once ? `Cleared. ${plural(once, 'one-time task')} moved to tomorrow.` : 'Cleared for today.');
@@ -844,7 +849,9 @@ const acts = {
   earlier() { ui.showEarlier = !ui.showEarlier; render(); },
   toggle(d) {
     const t = findTask(d.id); if (!t) return;
-    commit(() => { if (t.done[d.key]) delete t.done[d.key]; else t.done[d.key] = true; });
+    let win;
+    commit(() => { if (t.done[d.key]) delete t.done[d.key]; else { t.done[d.key] = true; if (d.key.startsWith(today())) win = L.winNow(state, t, today()); } });
+    celebrate(win);
   },
   edit(d) { const t = findTask(d.id); if (t) taskDialog(t, d.date); },
   later(d) {
@@ -1192,7 +1199,7 @@ document.addEventListener('change', async (e) => {
     ui.sort.items.find((x) => x.id === e.target.dataset.move).move = e.target.value;
     ui.sort.plan = L.planList(state, ui.sort.items); render();
   }
-  if (e.target.id === 'cheer-on') commit(() => { state.settings.cheer = e.target.checked; }, e.target.checked ? 'You will get a kind word each evening.' : 'Evening message is off.', false);
+  if (e.target.id === 'cheer-on') commit(() => { state.settings.cheer = e.target.checked; }, e.target.checked ? 'Happy messages are on.' : 'Happy messages are off.', false);
   if (e.target.name === 'cat') {
     const box = $('.new-area', e.target.closest('.area-pick')), on = e.target.value === '+new';
     box.hidden = !on; $('input', box).required = on; if (on) $('input', box).focus();
@@ -1214,6 +1221,15 @@ wideMq.addEventListener('change', render);
 /* ---------- the clock ---------- */
 let last = L.clock(state.settings);
 /** Show a system notification. False if the browser will not allow it. */
+/** The last task of the day is done: tell the phone, and throw a little confetti. */
+function celebrate(win) {
+  if (!win) return;
+  if (state.settings.notify) popup(win.title, win.body, 'bevy-win').catch(console.error);
+  if (ui.view === 'today') scrollTo({ top: 0, behavior: 'smooth' }); else toast(win.title);
+  const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
+  box.innerHTML = Array.from({ length: 28 }, (_, i) => `<i style="left:${(i * 37) % 100}%;--d:${(i % 7) * 90}ms;--x:${((i * 53) % 120) - 60}px;background:${['#ffbe2e', '#0f6b5e', '#e5533d', '#7a4fd0', '#2b8fd0'][i % 5]}"></i>`).join('');
+  document.body.append(box); setTimeout(() => box.remove(), 3200);
+}
 async function popup(title, body, tag, data) {
   if (native) {
     try {
@@ -1283,7 +1299,7 @@ function remind(o) {
 function reminderAct({ act, id, key }) {
   const o = typeof key === 'string' && /^\d{4}-\d{2}-\d{2}#\d+$/.test(key) ? occOf(id, key) : null;
   if (!o) return;
-  if (act === 'done') { if (!o.done) commit(() => { o.task.done[key] = true; }, `${o.task.title}: done.`); }
+  if (act === 'done') { if (!o.done) { let win; commit(() => { o.task.done[key] = true; if (o.date === today()) win = L.winNow(state, o.task, o.date); }, `${o.task.title}: done.`); celebrate(win); } }
   else if (act === 'snooze') { if (native) native.LocalNotifications.schedule({ notifications: [alarm({ id, key, title: o.task.title, body: 'Here is your second nudge.', at: new Date(Date.now() + 6e5) }, SNOOZE + 2 + (Date.now() % 1e6))] }).catch(console.error); else snoozed.push({ at: Date.now() + 6e5, id, key }); toast(`I will remind you about “${o.task.title}” in 10 minutes.`); }
 }
 function reminders(a, b) {

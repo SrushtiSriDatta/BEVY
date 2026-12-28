@@ -106,6 +106,9 @@ try {
 
   start(); js = await attach(); await wait(1500);
   assert(await js("return JSON.parse(localStorage['bevy.v1']).tasks.some(t=>t.title==='Call grandma')"), 'the plan is still there after reopening');
+  // Tick everything on today's list, the call last, and the phone should celebrate it by name.
+  await js("const q=()=>[...document.querySelectorAll('.line [data-act=toggle][aria-pressed=false]')];if(document.querySelector('.sub [data-act=whole]').getAttribute('aria-expanded')!=='true')document.querySelector('.sub [data-act=whole]').click();if(document.querySelector('[data-act=earlier][aria-expanded=false]'))document.querySelector('[data-act=earlier]').click();const call=b=>b.getAttribute('aria-label').startsWith('Call grandma');for(let i=0;i<80;i++){const b=q().find(b=>!call(b));if(!b)break;b.click()}await new Promise(r=>setTimeout(r,500));q().find(call)?.click()");
+  await wait(2500); check(shade().includes('You finished “Call grandma”'), 'finishing the last task sends a happy message'); shot('5-win');
   if (failed.length) throw new Error(`${failed.length} checks failed`);
   note('notice', 'All phone checks passed');
 } catch (e) {

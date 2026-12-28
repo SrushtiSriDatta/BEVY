@@ -405,3 +405,20 @@ test('the evening message is set for tonight and tomorrow, but gives way to the 
   st.settings.cheer = false; assert.deepEqual(L.cheerAlarms(st, NOW), []);
   const owl = mk([], { settings: { ...S, wake: '09:00', bed: '01:00' } }); assert.equal(+L.cheerAlarms(owl, NOW)[0].at, +new Date(2026, 11, 26, 0, 0));
 });
+
+test('finishing the last task of the day is celebrated once, by name', () => {
+  const st = mk([{ title: 'Study', cat: 'study', date: T, times: ['07:00'], dur: 60 }, { title: 'Cook dinner', cat: 'food', date: T, times: ['19:00'], dur: 30 }, { title: 'Drink water', cat: 'health', date: T, times: ['08:00', '20:00'], dur: 5 }]);
+  st.settings.name = 'Asha'; const [study, cook] = st.tasks, tick = (t) => { t.done[`${T}#0`] = true; return L.winNow(st, t, T); };
+  assert.equal(tick(study), null);
+  const w = tick(cook); assert.match(w.body, /^You finished “Cook dinner”, your last task today\. That makes 2 done, congrats, Asha! /);
+  assert.equal(L.winNow(st, cook, T), null); // once a day
+  assert.deepEqual(L.normalize(JSON.parse(JSON.stringify(st))).settings.win, { date: T, title: 'Cook dinner', cat: 'food' });
+  assert.deepEqual(L.cheerAlarms(st, NOW).map((a) => a.at.getDate()), [26]); // no second message tonight
+  delete cook.done[`${T}#0`]; assert.equal(L.cheerAlarms(st, NOW).length, 2);
+  st.settings.win = null; st.settings.cheer = false; assert.equal(tick(cook), null);
+});
+test('happy messages change from day to day and work for areas people add', () => {
+  const st = mk(), w = (cat, date) => L.winText(st, { date, title: 'X', cat }).title;
+  for (const cat of [...Object.keys(L.CATS), 'aGarden']) for (let i = 0, d = '2026-12-25'; i < 14; i++, d = L.addDays(d, 1)) assert.notEqual(w(cat, d), w(cat, L.addDays(d, 1)));
+  assert.equal(L.dayDone(st, T), false);
+});

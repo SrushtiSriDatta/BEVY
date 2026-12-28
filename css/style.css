@@ -299,3 +299,6 @@ dialog::backdrop { background: #06181599; }
 .hours i { background: var(--c); } .hours i.sleep { background: #5b6fa8; } .hours i.left { background: repeating-linear-gradient(135deg, var(--soft) 0 3px, var(--well) 3px 7px); } .hours i.open { background: var(--well); box-shadow: inset 0 0 0 1px var(--rule); }
 .hours ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: .94rem; } .hours li i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .cheer { background: #ffbe2e; color: #0b3f38; border-radius: 14px; padding: 18px 20px; display: grid; gap: 6px; } .cheer h2 { font-size: 1.4rem; line-height: 1.2; } .cheer .btn { background: #0b3f38; border-color: #0b3f38; color: #fff; } .cheer .link { color: #0b3f38; } .cheer .btns { margin-top: 6px; }
+.confetti { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 60; } .confetti i { position: absolute; top: -16px; width: 9px; height: 14px; border-radius: 2px; animation: fall 2.3s var(--d) ease-in forwards; }
+@keyframes fall { to { transform: translate(var(--x), 105vh) rotate(560deg); opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .confetti { display: none; } }
