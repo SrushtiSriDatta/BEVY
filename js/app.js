@@ -1,10 +1,13 @@
 import * as L from './logic.js';
+import * as S from './sync.js';
 
 const KEY = 'bevy.v1';
 const OLD_KEY = 'daymap.v1'; // the app's first name
 // Inside the Android app these are the phone's own features. Null on the website.
 const native = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins : null;
 const APK = 'https://github.com/SrushtiSriDatta/BEVY/releases/latest/download/BEVY.apk';
+// BEVY's public name at Google. It is not a secret. While it is empty, Google login stays hidden.
+const GOOGLE_ID = '';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -26,7 +29,7 @@ let state = load();
 const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false, whole: false, moreTips: false, setup: null };
 
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); queueAlarms(); return true; } catch (e) {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); queueAlarms(); queueSync(); return true; } catch (e) {
     console.error(e);
     toast('Could not save. Your browser is blocking storage or it is full.');
     return false;
@@ -55,6 +58,7 @@ const PATHS = {
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21.5h4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  sync: '<path d="M20 11a8 8 0 0 0-14.5-3.5L3 10M3 4.5V10h5.5M4 13a8 8 0 0 0 14.5 3.5L21 14M21 19.5V14h-5.5"/>',
   left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
@@ -258,7 +262,7 @@ function setupHtml() {
   }[u.step]();
   return `<form class="welcome" data-form="welcome">${u.again ? '<button type="button" class="link" data-act="setup-close">Close without changes</button>'
     : u.step === 1 ? `<div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div>${!native && /Android/.test(navigator.userAgent) ? `<a class="btn" href="${APK}">Get the Android app</a>` : ''}` : ''}
-    <p class="steps-at">Step ${u.step} of 3</p>${body}${u.step === 1 && !u.again ? `<p class="hint">Everything you enter stays ${native ? 'on this phone' : 'in this browser'}. There is no account and nothing is uploaded.</p>` : ''}</form>`;
+    <p class="steps-at">Step ${u.step} of 3</p>${body}${u.step === 1 && !u.again ? `${GOOGLE_ID && !sync.on ? '<div class="ask"><p><strong>Already use BEVY on another device?</strong></p><button type="button" class="btn small" data-act="sync-on">Bring my plan with Google</button></div>' : ''}<p class="hint">Everything you enter stays ${native ? 'on this phone' : 'in this browser'}. You do not need an account.</p>` : ''}</form>`;
 }
 const goSetup = (step) => { ui.setup.step = step; render(); scrollTo(0, 0); $('#main').focus({ preventScroll: true }); };
 
@@ -329,6 +333,7 @@ const views = {
     const { bed } = L.dayShape(state.settings), picks = st.min < bed - 30 ? L.quickPicks(state, st.date) : [];
     return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
       <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
+      ${sync.on && sync.tap ? `<button type="button" class="btn small sync-tap" data-act="sync-now">${icon('sync')}Sync my devices</button>` : ''}
       <div class="today"><div class="t-now">${nowCard(st)}${missedHtml(st)}</div>
       <section class="plan t-main">${quickForm()}
         ${picks.length ? `<div class="picks" role="group" aria-label="Add with one tap">${picks.map((p) => `<button type="button" class="cat-${p.cat}" data-act="pick" data-title="${esc(p.title)}">${icon('plus')}${esc(p.title)}</button>`).join('')}</div>` : ''}
@@ -455,7 +460,8 @@ const views = {
         <button type="button" class="btn" data-act="ics">Download calendar file</button>
         <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Bevy and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Bevy calendar and import a fresh file.</li></ul>`}</section>
       ${native ? '' : `<section class="block"><h2>BEVY for Android</h2><p>The app works like this website, and its reminders ring even when it is closed.</p><a class="btn primary" href="${APK}">Download the app</a><p class="hint">To bring your plan across, save a backup here and restore it in the app.</p></section>`}
-      <section class="block"><h2>Your data</h2><p>${native ? 'Everything is stored only on this phone. Nobody else can see it, and uninstalling BEVY erases it, so save a backup every week or so.' : 'Everything is stored only in this browser. Nobody else can see it, and clearing browser data erases it, so save a backup every week or so.'}</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
+      ${syncHtml()}
+      <section class="block"><h2>Your data</h2><p>Your plan is stored ${native ? 'on this phone, and uninstalling BEVY erases it' : 'in this browser, and clearing browser data erases it'}. ${sync.on ? 'The copy in your own Google Drive stays.' : 'Nobody else can see it.'} Save a backup every week or so.</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
         <div class="btns"><button type="button" class="btn primary" data-act="backup">Save a backup</button><button type="button" class="btn" data-act="restore">Restore a backup</button><button type="button" class="btn danger" data-act="wipe">Erase everything</button></div>
         <input type="file" id="restore-file" accept=".json,application/json" hidden></section></div>`;
   },
@@ -507,6 +513,117 @@ function cycleHtml(t) {
     ${past.length ? `<ul class="chips">${past.map((d) => `<li>${L.fmtDate(d, true)}<button type="button" class="btn icon plain" data-act="period-del" data-date="${d}" aria-label="Remove ${L.fmtDate(d, true)}">${icon('x')}</button></li>`).join('')}</ul>` : ''}</section>`;
 }
 
+/* ---------- Google login and syncing ----------
+   Optional. The plan is kept in a hidden BEVY folder in the person's own Google Drive.
+   BEVY can only open that folder, never their other files or their email. */
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata', SYNC = 'bevy.sync';
+const sync = { on: false, email: '', last: 0, meta: null, busy: false, error: '', tap: false, answer: null, work: null };
+function loadSync() { try { const x = JSON.parse(localStorage.getItem(SYNC)); Object.assign(sync, { on: !!x?.on && !!GOOGLE_ID, email: x?.email || '', who: x?.who, last: x?.last || 0, meta: x?.meta || null }); } catch { /* start fresh */ } }
+function saveSync() { const { on, email, who, last, meta } = sync; localStorage.setItem(SYNC, JSON.stringify({ on, email, who, last, meta })); }
+loadSync();
+function syncOff() {
+  clearTimeout(syncTimer);
+  Object.assign(sync, { on: false, email: '', who: null, last: 0, meta: null, error: '', tap: false });
+  pass = null;
+  try { localStorage.removeItem(SYNC); sessionStorage.removeItem(SYNC); } catch { /* storage is off */ }
+}
+function syncHtml() {
+  if (!GOOGLE_ID) return '';
+  const when = sync.last ? `${L.relDay(L.iso(new Date(sync.last)), L.iso(new Date()))}, ${L.fmtTime(L.toTime(new Date(sync.last).getHours() * 60 + new Date(sync.last).getMinutes()))}` : 'not yet';
+  return `<section class="block"><h2>Use BEVY on all your devices</h2>${sync.on ? `<p>Syncing with <strong>${esc(sync.email)}</strong>. Last synced: ${when}.</p>${sync.error ? `<p class="msg alert">${esc(sync.error)}</p>` : ''}
+      <div class="btns"><button type="button" class="btn primary" data-act="sync-now">Sync now</button><button type="button" class="btn" data-act="sync-off">Turn off on this device</button><button type="button" class="btn danger" data-act="sync-delete">Delete the copy in Google Drive</button></div>
+      ${native ? '' : '<p class="hint">In a browser, Google asks you to tap Sync again after about an hour. The Android app does it by itself.</p>'}`
+    : `<p>Log in with Google and your plan stays the same on your phone, tablet and laptop. It is saved in a private folder in your own Google Drive.</p><button type="button" class="btn primary" data-act="sync-on">Continue with Google</button>
+      <p class="hint">Sleep and cycle notes are included. BEVY cannot read your emails or your other files. Screen time stays on each device.</p>`}
+    <p class="hint"><a href="https://srushtisridatta.github.io/BEVY/privacy.html" target="_blank" rel="noopener">Privacy</a></p></section>`;
+}
+class NeedsTap extends Error {}
+let pass = null, gsi;
+try { pass = JSON.parse(sessionStorage.getItem(SYNC)); } catch { /* none yet */ }
+/** Google's own login script is only fetched once someone asks for it. */
+const loadGoogle = () => (gsi ||= new Promise((ok, no) => {
+  const s = Object.assign(document.createElement('script'), { src: 'https://accounts.google.com/gsi/client', async: true, onload: ok, onerror: () => { gsi = null; s.remove(); no(new Error('Could not reach Google. Check your internet and try again.')); } });
+  document.head.append(s);
+}));
+/** A short-lived pass to the BEVY folder. Without `ask`, never shows anything to the person. */
+async function googlePass(ask, fresh) {
+  if (native) {
+    const r = await native.GoogleDrive.token({ ask, stale: fresh ? pass?.token : undefined });
+    if (!r.token) throw new NeedsTap();
+    pass = { token: r.token }; return r.token;
+  }
+  if (!fresh && pass && pass.until > Date.now() + 6e4) return pass.token;
+  if (!ask) throw new NeedsTap();
+  await loadGoogle();
+  const r = await new Promise((ok, no) => {
+    google.accounts.oauth2.initTokenClient({ client_id: GOOGLE_ID, scope: SCOPE, prompt: sync.on ? '' : 'select_account', login_hint: sync.email || undefined, callback: ok, error_callback: (e) => no(e.type === 'popup_closed' ? new NeedsTap() : new Error('The Google window could not open. Allow pop-ups for this site and try again.')) }).requestAccessToken();
+  });
+  if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) throw new NeedsTap();
+  pass = { token: r.access_token, until: Date.now() + r.expires_in * 1000 };
+  try { sessionStorage.setItem(SYNC, JSON.stringify(pass)); } catch { /* it will ask again next time */ }
+  return pass.token;
+}
+const choosePlan = () => new Promise((ok) => {
+  sync.answer = (x) => { sync.answer = null; ok(x); };
+  openDialog('You have two plans', `<p>There is a plan in your Google Drive and another on this device. What should BEVY do?</p><div class="choices">
+    ${[['both', 'Keep both together', 'Nothing is lost. Matching tasks become one.'], ['cloud', 'Use the one in Google Drive', 'The plan on this device is replaced.'], ['device', 'Use the one on this device', 'The plan in Google Drive and on your other devices is replaced.']].map(([k, t, d]) => `<button type="button" class="btn" data-act="sync-choice" data-n="${k}"><strong>${t}</strong><span>${d}</span></button>`).join('')}</div>`);
+});
+const syncStore = {
+  get: () => state,
+  put(next) {
+    const before = state; state = next;
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { state = before; return false; }
+    // An Undo from before this would also undo what just arrived from the other device.
+    $('#toast').classList.remove('show'); queueAlarms();
+    return true;
+  },
+  meta: () => sync.meta,
+  setMeta(m) { sync.meta = m; if (sync.on) saveSync(); },
+};
+const busyTyping = () => dlg.open || document.activeElement?.matches?.('#main input, #main select, #main textarea');
+async function connect() {
+  if (sync.busy) return;
+  sync.busy = true;
+  try {
+    if (!native) await loadGoogle();
+    const drive = S.driveClient((fresh) => googlePass(true, fresh)), who = await drive.who();
+    Object.assign(sync, { meta: null, email: who.emailAddress, who: who.permissionId });
+    const r = await S.syncOnce({ drive, store: syncStore, choose: choosePlan });
+    if (r.cancelled) { syncOff(); return; }
+    sync.on = true; sync.last = Date.now(); saveSync();
+    if (state.settings.ready) { ui.setup = null; location.hash = 'today'; }
+    render(); scrollTo(0, 0);
+    toast(r.empty ? 'You are logged in. There is no plan in Google Drive yet, so let’s make one.' : 'Your devices are now in sync.', null, '', 7000);
+  } catch (e) {
+    syncOff();
+    if (e instanceof NeedsTap) toast('Google login was not finished. Nothing has changed.');
+    else { console.error(e); toast(navigator.onLine ? e.message : 'You are offline. Try again when you have internet.', null, '', 8000); }
+  } finally { sync.busy = false; }
+}
+let syncTimer;
+function queueSync() { if (sync.on) { clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 3000); } }
+async function syncNow(ask = false) {
+  if (!sync.on || !navigator.onLine) { if (ask) toast('You are offline. BEVY will sync when you are back.'); return; }
+  if (sync.busy) { if (!ask) queueSync(); return; }
+  sync.busy = true; const shown = [sync.tap, sync.error].join();
+  sync.work = (async () => {
+    try {
+      const drive = S.driveClient((fresh) => googlePass(ask, fresh));
+      if (ask && (await drive.who()).permissionId !== sync.who) { pass = null; throw new Error(`Please choose ${sync.email}. To use another account, turn off syncing first.`); }
+      const r = await S.syncOnce({ drive, store: syncStore, choose: choosePlan });
+      if (!sync.on) return; // switched off meanwhile
+      Object.assign(sync, { last: Date.now(), error: '', tap: false }); saveSync();
+      if (ask) toast('Everything is up to date.');
+      if ((r.changed || ask || shown !== ',') && !busyTyping() && !ui.setup) render();
+    } catch (e) {
+      if (e instanceof NeedsTap) sync.tap = true;
+      else { console.error(e); sync.error = e instanceof TypeError ? 'Could not reach Google Drive. BEVY will try again.' : e.message; if (ask) toast(sync.error, null, '', 8000); }
+      if (shown !== [sync.tap, sync.error].join() && !busyTyping() && !ui.setup) render();
+    }
+  })();
+  await sync.work; sync.busy = false;
+}
+
 /* ---------- render ---------- */
 const NAV = [['today', 'Today'], ['map', 'Map'], ['calendar', 'Calendar'], ['goals', 'Goals'], ['groceries', 'Groceries'], ['wellbeing', 'Wellbeing'], ['settings', 'Settings']];
 const wideMq = matchMedia('(min-width: 1021px)');
@@ -543,7 +660,7 @@ function openDialog(title, body) {
   dlg.innerHTML = `<div class="dlg-head"><h2 id="dlg-title">${esc(title)}</h2><button type="button" class="btn icon plain" data-act="close" aria-label="Close">${icon('x')}</button></div>${body}`;
   if (!dlg.open) dlg.showModal();
 }
-dlg.addEventListener('close', () => { document.body.append($('#toast')); render(); });
+dlg.addEventListener('close', () => { sync.answer?.(null); document.body.append($('#toast')); render(); });
 dlg.addEventListener('pointerdown', (e) => { if (e.target === dlg) dlg.close(); });
 
 const timeRow = (v = '', orig = '') => `<div class="time-row"><input type="time" name="time" value="${v}" data-orig="${orig}" aria-label="Time"><button type="button" class="btn icon plain" data-act="time-del" aria-label="Remove this time">${icon('x')}</button></div>`;
@@ -665,6 +782,16 @@ const acts = {
     const own = !L.CATS[d.id], n = state.tasks.filter((t) => t.cat === d.id).length;
     commit(() => L.removeArea(state, d.id), own && n ? `Removed. ${plural(n, 'task')} moved to ${L.areaName(state.settings, 'personal')}.` : n ? 'Removed from your choices. Its tasks are still on your map.' : 'Removed.');
     dlg.close();
+  },
+  async 'sync-on'() { await connect(); },
+  'sync-now': () => syncNow(true),
+  'sync-choice'(d) { sync.answer?.(d.n); dlg.close(); },
+  'sync-off'() { syncOff(); render(); toast('Syncing is off on this device. Your plan is still here.'); },
+  'sync-delete'() { openDialog('Delete the copy in Google Drive?', '<p>This cannot be undone. The plan on this device stays. If another device still syncs, turn it off there first, or it will save the copy again.</p><div class="btns"><button type="button" class="btn danger" data-act="sync-delete-yes">Delete the copy</button><button type="button" class="btn" data-act="close">Keep it</button></div>'); },
+  async 'sync-delete-yes'() {
+    dlg.close();
+    try { await sync.work; const d = S.driveClient((fresh) => googlePass(true, fresh)); for (const id of await d.list()) await d.remove(id); syncOff(); render(); toast('The copy in Google Drive is deleted, and syncing is off here.'); }
+    catch (e) { console.error(e); toast('Could not delete it. Check your internet and try again.'); }
   },
   whole() { ui.whole = !ui.whole; render(); },
   'more-tips'() { ui.moreTips = !ui.moreTips; render(); },
@@ -830,8 +957,9 @@ const acts = {
     if (!native) toast('Backup saved to your downloads.');
   },
   restore: () => $('#restore-file').click(),
-  wipe() { openDialog('Erase everything?', '<p>This removes every task, goal and wellbeing note from this browser. Without a backup it cannot be brought back.</p><div class="btns"><button type="button" class="btn danger" data-act="wipe-yes">Erase everything</button><button type="button" class="btn" data-act="close">Keep my data</button></div>'); },
+  wipe() { openDialog('Erase everything?', `<p>This removes every task, goal and wellbeing note from this device. ${sync.on ? 'It also turns off syncing here. The copy in your Google Drive and your other devices are not touched.' : 'Without a backup it cannot be brought back.'}</p><div class="btns"><button type="button" class="btn danger" data-act="wipe-yes">Erase everything</button><button type="button" class="btn" data-act="close">Keep my data</button></div>`); },
   'wipe-yes'() {
+    syncOff();
     try { localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY); localStorage.removeItem(`${KEY}.damaged`); } catch { /* storage is off */ }
     state = L.emptyState(); dlg.close(); location.hash = 'today'; render();
   },
@@ -1029,7 +1157,7 @@ document.addEventListener('change', async (e) => {
   }
 });
 addEventListener('hashchange', route);
-addEventListener('storage', (e) => { if (e.key === KEY) { state = load(); render(); } });
+addEventListener('storage', (e) => { if (e.key === SYNC) loadSync(); if (e.key === KEY) { state = load(); render(); } });
 darkMq.addEventListener('change', render);
 wideMq.addEventListener('change', render);
 
@@ -1125,9 +1253,13 @@ function tick() {
   reminders(before, now);
 }
 setInterval(tick, 5000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); readScreen().catch(console.error); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); syncNow(); readScreen().catch(console.error); } });
+
+addEventListener('online', () => syncNow());
+setInterval(() => { if (!document.hidden) syncNow(); }, 3e5);
 
 route();
+syncNow();
 { // Opened from a reminder's button while the app was closed
   const q = new URLSearchParams(location.search);
   if (q.has('act')) { reminderAct({ act: q.get('act'), id: q.get('id'), key: q.get('key') }); history.replaceState(null, '', location.pathname + location.hash); }

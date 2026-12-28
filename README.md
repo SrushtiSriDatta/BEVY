@@ -24,7 +24,7 @@ I also look after weekly goals, groceries, sleep, your cycle, and a **visual map
 
 ### I can keep a secret 🤫
 
-No account. No ads. No tracking. What you tell me stays on your device.
+No account needed. No ads. No tracking. What you tell me stays on your device.
 <br><sub>Cycle dates are only estimates, not medical advice or birth control.</sub>
 
 <div align="center">

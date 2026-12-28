@@ -226,6 +226,10 @@ summary { cursor: pointer; color: var(--link); padding: 6px 0; } table { width: 
 .plan-rows { display: grid; } .plan-rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); } .plan-rows label { flex: 1 1 200px; display: flex; align-items: center; gap: 10px; min-height: 40px; font-weight: 600; overflow-wrap: anywhere; } .plan-rows label input { width: 22px; height: 22px; flex: none; }
 .plan-rows li > div { display: flex; align-items: center; gap: 8px; } .plan-rows input[type=time], .plan-rows div .hint { width: 136px; flex: none; } .plan-rows select { width: 132px; } .plan-rows li:has(input:not(:checked)[type=checkbox]) > div { opacity: .45; }
 
+.choices { display: grid; gap: 10px; margin-top: 16px; } .choices .btn { text-align: left; display: grid; padding: 12px 16px; } .choices span { font-weight: 400; color: var(--soft); }
+.sync-tap { display: flex; align-items: center; gap: 8px; margin: -6px 0 16px; } .sync-tap .ico { width: 18px; height: 18px; }
+.welcome .ask { margin: 0; }
+
 /* Today: what to do now, then add, then what is next */
 .today { display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr; grid-template-areas: "main now" "main tips"; gap: 20px 32px; align-items: start; } .today > * { min-width: 0; }
 .t-now { grid-area: now; display: grid; gap: 12px; } .t-main { grid-area: main; } .t-tips { grid-area: tips; display: grid; gap: 28px; } .t-tips .ask { margin: 0; } .t-main .sub { margin-top: 20px; } .t-main .ribbon { margin: 12px 0 20px; }
