@@ -39,7 +39,7 @@ export function removeArea(state, id) {
   const s = state.settings;
   if (CATS[id]) { if (id !== 'personal' && !s.hiddenAreas.includes(id)) s.hiddenAreas.push(id); return; }
   s.areas = s.areas.filter((a) => a.id !== id);
-  for (const x of [...state.tasks, ...state.goals]) if (x.cat === id) x.cat = 'personal';
+  for (const x of [...state.tasks, ...state.goals, ...(state.later || [])]) if (x.cat === id) x.cat = 'personal';
 }
 export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -454,6 +454,42 @@ export function improvement(state, month, today) {
   if (now.screen !== null && was.screen !== null) out.push(item('screen', now.screen, was.screen, 10, now.screen < was.screen));
   return { prev, partial: cut !== end, days: now.soFar, items: out.filter((x) => x.now || x.was) };
 }
+/** Where the 24 hours of a day went, in planned minutes. Tasks whose time passed undone count as open time. */
+export function dayHours(state, date, now = new Date()) {
+  const c = clock(state.settings, now), night = state.sleep[date], done = {}; let left = 0;
+  for (const o of occurrences(state, date)) {
+    if (o.done) done[o.task.cat] = (done[o.task.cat] || 0) + o.task.dur;
+    else if (date > c.date || (date === c.date && (o.start === null || o.end > c.min))) left += o.task.dur;
+  }
+  const sleep = night ? sleepMinutes(night) : sleepTarget(state.settings), areas = Object.entries(done).map(([cat, min]) => ({ cat, min })).sort((a, b) => b.min - a.min);
+  const doneMin = areas.reduce((a, x) => a + x.min, 0);
+  return { sleep, logged: !!night, areas, doneMin, left, open: Math.max(0, 1440 - sleep - doneMin - left) };
+}
+/** A warm line for the end of the day, made from what was really done. Never scolds. */
+export function cheer(state, date) {
+  const occs = occurrences(state, date), done = occs.filter((o) => o.done), n = done.length, turn = fromIso(date).getDate();
+  const pick = (xs) => xs[turn % xs.length];
+  if (!n) return { n, title: 'Tomorrow is a fresh start', body: 'Some days do not go to plan, and that is okay. Rest well. One small thing tomorrow is enough.' };
+  const names = [...new Set((done.some((o) => !o.quick) ? done.filter((o) => !o.quick) : done).map((o) => o.task.title))];
+  const before = occurrences(state, addDays(date, -1)).filter((o) => o.done).length;
+  const what = n === 1 ? `You finished “${names[0]}”.` : names.length === 1 ? `You finished ${n} things today, “${names[0]}” among them.` : `You finished ${n} things today, from “${names[0]}” to “${names.at(-1)}”.`;
+  const hard = n < occs.length / 2 || capacity(state, date).why.length;
+  return { n,
+    title: n === occs.length && n > 1 ? 'You did everything today!' : before && n > before ? 'Better than yesterday!' : pick(['Look what you did today', 'You showed up today', 'Be proud of today']),
+    body: `${what} ${hard ? pick(['It was not an easy day, and you still moved forward. Rest well.', 'Every bit counts. Sleep well, tomorrow is yours.']) : pick(['You gave 100%. Tomorrow, let’s go for 110%!', 'Sleep well. Tomorrow we go one step further.', 'Rest now. Tomorrow you start even stronger.'])}` };
+}
+export const cheerMin = (settings) => dayShape(settings).bed - 60;
+/** Tonight's message, and one for tomorrow in case the app stays closed until then. */
+export function cheerAlarms(state, now = new Date()) {
+  if (state.settings.cheer === false) return [];
+  const { date } = clock(state.settings, now), out = [];
+  for (const d of [date, addDays(date, 1)]) {
+    if (d === monthEnd(monthOf(d))) continue; // that evening belongs to the monthly recap
+    const at = fromIso(d); at.setHours(0, cheerMin(state.settings), 0, 0);
+    if (at > now) out.push({ id: 'cheer', key: '', at, ...(d === date ? cheer(state, d) : { title: 'How did your day go?', body: 'Come and see what you did with your 24 hours.' }) });
+  }
+  return out;
+}
 /** The one reminder that the recap is ready: an hour before bed on the last day of the month. */
 export function recapAlarm(state, now = new Date()) {
   const { date } = clock(state.settings, now), { bed } = dayShape(state.settings);
@@ -749,17 +785,164 @@ export function buildRoutines(ids, settings, today) {
   return out;
 }
 
+/** Who someone is decides which areas are ticked first and what their weekdays are built around. */
+export const WHO = {
+  student: { name: 'College student', areas: ['study', 'food', 'health', 'home'] },
+  working: { name: 'Working', areas: ['work', 'food', 'health', 'home', 'grocery'] },
+  both: { name: 'Studying and working', areas: ['study', 'work', 'food', 'health', 'home'] },
+  other: { name: 'Something else', areas: [] },
+};
+/** Put classes or work hours into the week, then move other routines out of their way. */
+function fitLife(tasks, areaIds, settings, today, have) {
+  const { who } = settings, { wake } = dayShape(settings);
+  if (!who || who === 'other' || have.has('work or classes')) return tasks;
+  const start = wake < 600 ? Math.max(540, wake + 90) : wake + 120;
+  const block = (title, cat, at) => newTask({ title, cat, dur: 240, date: today, repeat: 'weekly', days: [1, 2, 3, 4, 5], times: [toTime(at)] });
+  const study = who !== 'working' && areaIds.includes('study'), work = who !== 'student' && areaIds.includes('work');
+  const main = [study && block('Classes', 'study', start), work && !study && block('Work', 'work', start), work && block(study ? 'Work' : 'Work after lunch', 'work', start + 300)].filter(Boolean);
+  const rest = tasks.filter((t) => t.title !== 'Work or classes');
+  if (!main.length) return rest;
+  const day = addDays(mondayOf(today), 7), placed = [...main];
+  for (const t of rest) {
+    if (t.title === 'Lunch') t.times = [toTime(start + 240)];
+    else if (t.times.length === 1 && occursOn(t, day)) {
+      const at = dayMin(t.times[0], settings), st = { settings, tasks: placed };
+      const hit = occurrences(st, day).some((o) => !o.quick && o.start < at + t.dur && o.end > at);
+      if (hit) {
+        // Move it, shorten it if it must be, and leave it out when the day has no room at all.
+        let time = null;
+        for (const dur of [t.dur, 45, 30].filter((x) => x <= t.dur)) if ((time = findSlot(st, day, dur, at) || findSlot(st, day, dur))) { t.dur = dur; break; }
+        if (!time) continue;
+        t.times = [time];
+      }
+    }
+    placed.push(t);
+  }
+  return placed.sort((a, b) => dayMin(a.times[0], settings) - dayMin(b.times[0], settings));
+}
+
 /** Suggested routines for the areas someone chose, plus one for each area they named themselves.
     Leaves out anything already in their plan. `own` marks a task whose area does not exist yet. */
 export function routinesFor(state, areaIds, own, settings, today) {
   const have = new Set(state.tasks.filter((t) => t.repeat !== 'none' && (!t.until || t.until >= today)).map((t) => t.title.toLowerCase()));
-  const out = buildRoutines(PRESETS.filter((p) => areaIds.includes(p.cat)).map((p) => p.id), settings, today).filter((t) => !have.has(t.title.toLowerCase()));
+  const out = fitLife(buildRoutines(PRESETS.filter((p) => areaIds.includes(p.cat)).map((p) => p.id), settings, today), areaIds, settings, today, have).filter((t) => !have.has(t.title.toLowerCase()));
   for (const name of own) {
     if (have.has(name.toLowerCase())) continue;
     const slot = findSlot({ ...state, settings, tasks: [...state.tasks, ...out] }, today, 30, dayMin('17:00', settings)) || '17:00';
     out.push({ ...newTask({ title: name, date: today, repeat: 'daily', times: [slot] }), own: name });
   }
   return out;
+}
+
+/* ---------- sort my list ----------
+   Everything on someone's mind goes in; a day that fits comes out. Deadlines decide the order,
+   free time decides how much, and whatever has no date may wait. */
+const LEAD_RE = /^(?:(?:and|then|also|so|plus)\s+)*(?:i\s+)?(?:(?:have|need|want|got|must|should)\s+(?:to\s+)?)?(?:do\s+(?:(?:the|my|some)\s+)?)?/i;
+/** Split typed or dictated text into separate things to do. */
+export function splitList(text) {
+  const notDay = `(?!\\s*(?:and\\s+)?(?:(?:${DAY_RE})\\b|\\d{1,2}(?::\\d\\d)?\\s*[ap]m))`;
+  let xs = text.split(new RegExp(`[\\n;]+|[.!?](?=\\s|$)|,${notDay}(?!\\d)`, 'i')).filter((x) => x.trim());
+  if (xs.length === 1 || !/[\n,;]/.test(text)) xs = xs.flatMap((x) => ((x.match(/\sand\s/gi) || []).length > 1 || /\band (?:then|also|i)\b/i.test(x) ? x.split(new RegExp(`\\sand\\s${notDay}`, 'i')) : [x]));
+  const seen = new Set(), out = [];
+  for (const x of xs) {
+    const bare = x.trim().replace(/^(?:[-*•–]|\d+\)|\[.?\])\s*/, ''), s = (bare.replace(LEAD_RE, '') || bare).trim().slice(0, 160), k = s.toLowerCase();
+    if (/[\p{L}\p{N}]/u.test(s) && !seen.has(k) && out.length < 30) { seen.add(k); out.push(s); }
+  }
+  return out;
+}
+const SHORT_RE = /\b(call|text|message|email|mail|reply|pay|book|send|recharge|renew)\b/i, LONG_RE = /\b(assignment|project|report|exams?|revis(?:e|ion)|prepare|presentation|thesis|essay|interview|resume)\b/i;
+/** One line of the list, with a first guess at its deadline and length. `fixed` means it came with its own time. */
+export function listItem(line, settings, now = new Date()) {
+  const { date: today } = clock(settings, now);
+  let s = line, due = null;
+  const cut = (re, date) => { if (re.test(s)) { const rest = s.replace(re, ' '); if (/[\p{L}]/u.test(rest)) { s = rest; due = date; } } };
+  cut(/\b(?:some\s?day|eventually|no rush|whenever|one day|next (?:week|month|year))\b/i, null);
+  cut(/\b(?:by |in )?(?:this|the) week(?:end)?\b/i, addDays(today, 6));
+  cut(/\b(?:urgent(?:ly)?|asap|right now)\b/i, today);
+  const p = parseQuick(s, settings, now), gave = /\d\s*(?:h|hours?|hrs?|m|mins?|minutes?)\b|\b(?:an?|one) hour\b/i.test(s);
+  if (p.dateGiven) due = p.date;
+  let title = p.title, was;
+  do { was = title; title = title.replace(/[\s,:-]+(?:is|are|was|it's|due|before|until|till|by|on|the|for|in)$/i, ''); } while (title !== was);
+  const fixed = p.repeat !== 'none' || p.times.length ? { date: p.date, times: p.times, repeat: p.repeat, days: p.repeat === 'none' ? [] : p.days } : null;
+  return { id: uid(), title, cat: p.cat, due, dur: gave ? p.dur : SHORT_RE.test(title) ? 10 : LONG_RE.test(title) ? 60 : 30, fixed, move: null };
+}
+/** Minutes with nothing planned between `from` and half an hour before bed. */
+export function freeMin(state, date, from) {
+  const { wake, bed } = dayShape(state.settings), end = bed - 30, occs = occurrences(state, date).filter((o) => !o.done && !o.quick);
+  let at = Math.max(from ?? 0, wake + 30), sum = 0;
+  for (const o of occs) if (o.start !== null) { sum += Math.max(0, Math.min(o.start, end) - at); at = Math.max(at, o.end); }
+  return Math.max(0, sum + Math.max(0, end - at) - occs.filter((o) => o.start === null).reduce((a, o) => a + o.task.dur, 0));
+}
+export const BIG_MIN = 120; // longer than this is done in one-hour parts
+/** Give every item a day and a time. Rows: {item, group: set|today|week|wait, slots:[{date,time,dur}], tight, first} */
+export function planList(state, items, now = new Date()) {
+  const { date: today, min } = clock(state.settings, now), { wake, bed } = dayShape(state.settings);
+  const focus = new Set(areasOf(state.settings).filter((a) => a.focus).map((a) => a.id)), soon = addDays(today, 6);
+  const st = { settings: state.settings, tasks: [...state.tasks] }, over = min >= bed - 45, from = min + 10;
+  const rows = [], used = {}, big = {}, base = {};
+  for (const item of items.filter((x) => x.fixed)) {
+    rows.push({ item, group: 'set', slots: [] });
+    st.tasks.push(newTask({ title: item.title, dur: item.dur, ...item.fixed }));
+  }
+  const free = over ? 0 : freeMin(st, today, from);
+  const room = (d) => (base[d] ??= d === today ? free : freeMin(st, d)) * (d === today ? 0.75 : 0.5);
+  const place = (item, d, dur, capped) => {
+    if (d === today && over) return null;
+    if (capped && ((used[d] || 0) + dur > room(d) || (big[d] || 0) >= 3)) return null;
+    const pause = dur >= 45 ? 15 : 0; // a short break before the next new thing
+    for (const f of d === today ? [from] : [focus.has(item.cat) ? wake + 120 : wake + 630, undefined]) {
+      const time = findSlot(st, d, dur, f);
+      if (time) {
+        st.tasks.push(newTask({ title: item.title, date: d, times: [time], dur: dur + pause }));
+        used[d] = (used[d] || 0) + dur; big[d] = (big[d] || 0) + 1;
+        return { date: d, time, dur };
+      }
+    }
+    return null;
+  };
+  const todo = items.filter((x) => !x.fixed).map((item) => {
+    const week = item.move === 'week';
+    return { item, week, wait: item.move === 'wait' || (!item.move && !item.due && item.dur > QUICK_MIN),
+      due: item.move === 'today' ? today : week ? (item.due > soon ? item.due : soon) : item.due };
+  }).sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || focus.has(b.item.cat) - focus.has(a.item.cat) || a.item.dur - b.item.dur);
+  let small = 0;
+  for (const { item, week, wait, due } of todo) {
+    const row = { item, group: 'wait', slots: [], tight: false };
+    rows.push(row);
+    if (wait) continue;
+    const start = week || (over && due !== today) ? addDays(today, 1) : today;
+    if (item.dur <= QUICK_MIN) { // needs no slot of its own
+      if (!due && small >= 3) continue;
+      small++; row.slots.push({ date: start, time: null, dur: item.dur });
+    } else {
+      const n = item.dur >= BIG_MIN ? Math.ceil(item.dur / 60) : 1, each = n > 1 ? 60 : item.dur;
+      let day = start;
+      for (let i = 0; i < n; i++) {
+        let got = null;
+        for (const capped of [true, false]) for (let d = day; d <= due && !got; d = addDays(d, 1)) got = place(item, d, each, capped);
+        if (!got) row.tight = true;
+        got ||= { date: due, time: null, dur: each };
+        row.slots.push(got);
+        // One part a day while there are enough days left.
+        if (diffDays(got.date, due) >= n - i - 1 && got.date < due) day = addDays(got.date, 1); else if (got.date > day) day = got.date;
+      }
+      row.slots.sort((a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')));
+    }
+    row.group = row.slots[0].date === today ? 'today' : 'week';
+  }
+  const starred = occurrences(state, today).some((o) => o.task.star && !o.done), first = rows.find((r) => r.group === 'today' && r.slots[0].time);
+  if (first && !starred) first.first = true;
+  return { rows, free, need: items.reduce((a, x) => a + x.dur, 0), over };
+}
+/** What to save once someone is happy with the plan. */
+export function planResult(plan) {
+  const tasks = [], later = [];
+  for (const { item: { title, cat, dur, fixed }, group, slots, first } of plan.rows) {
+    if (group === 'wait') later.push({ id: uid(), title, cat, dur });
+    else if (group === 'set') tasks.push(newTask({ title, cat, dur, ...fixed }));
+    else slots.forEach((s, i) => tasks.push(newTask({ title: slots.length > 1 ? `${title} (part ${i + 1} of ${slots.length})` : title, cat, dur: s.dur, date: s.date, times: s.time ? [s.time] : [], star: !!first && i === 0 })));
+  }
+  return { tasks, later };
 }
 
 /* ---------- one-tap tasks ---------- */
@@ -836,8 +1019,8 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null };
-export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], goals: [], groceries: [], sleep: {}, screen: {}, periods: [], reviews: {} });
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, who: '', cheer: true };
+export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], groceries: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
 export function normalize(raw) {
@@ -865,6 +1048,7 @@ export function normalize(raw) {
       name: str(s.name, 40), wake, bed,
       focusHours: num(s.focusHours, 1, 16, 8), screenLimit: num(s.screenLimit, 30, 960, 180), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
       theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
+      cheer: s.cheer !== false, who: Object.hasOwn(WHO, s.who) ? s.who : '',
       recapSeen: /^\d{4}-(0[1-9]|1[0-2])$/.test(s.recapSeen) ? s.recapSeen : null,
       areas, hiddenAreas: Object.keys(CATS).filter((c) => c !== 'personal' && Array.isArray(s.hiddenAreas) && s.hiddenAreas.includes(c)),
     },
@@ -878,6 +1062,7 @@ export function normalize(raw) {
         done: keep(t.done, occKey, Boolean), skip: keep(t.skip, isD, Boolean), moved: keep(t.moved, occKey, isT),
       };
     }),
+    later: list(raw.later).filter((x) => x.title).map((x) => ({ id: idOk(x.id), title: str(x.title, 120), cat: catOk(x.cat), dur: num(x.dur, 1, 720, 30) })),
     goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: catOk(g.cat), week: g.week, target: num(g.target, 1, 50, 1) })),
     groceries: list(raw.groceries).filter((g) => g.name).map((g) => ({ id: idOk(g.id), name: str(g.name, 80), done: !!g.done })),
     sleep: Object.fromEntries(Object.entries(obj(raw.sleep)).filter(([k, v]) => isD(k) && v && isT(v.bed) && isT(v.wake)).map(([k, v]) => [k, { bed: v.bed, wake: v.wake, q: num(v.q, 1, 3, 2) }])),

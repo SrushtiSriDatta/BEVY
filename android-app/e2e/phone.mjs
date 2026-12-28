@@ -68,6 +68,8 @@ try {
   assert(mine === 1 && total > 50, `alarms handed to the phone (${total}, ${mine} for the new task)`);
   assert(/exact|window=0/i.test(adb('shell', 'dumpsys', 'alarm').split(APP).slice(1).join(' ')), 'alarms are registered with the system');
   note('notice', label);
+  const kind = await js("const L=await import('./js/logic.js');const p=(await Capacitor.Plugins.LocalNotifications.getPending()).notifications.filter(n=>n.extra?.cheer).length;return p===L.cheerAlarms(JSON.parse(localStorage['bevy.v1'])).length");
+  check(kind === true, 'the evening message is handed to the phone');
 
   const area = await js("location.hash='settings';await new Promise(r=>setTimeout(r,500));document.querySelector('[data-act=area-new]').click();const f=document.querySelector('#dlg form');f.elements.name.value='Garden';f.requestSubmit();return JSON.parse(localStorage['bevy.v1']).settings.areas.map(a=>a.name).join()");
   check(area === 'Garden', 'a person can add their own area');
@@ -82,7 +84,7 @@ try {
   await js("location.hash='today';await new Promise(r=>setTimeout(r,300));location.hash='wellbeing';await new Promise(r=>setTimeout(r,1500));document.querySelector('.screen').scrollIntoView()");
   check(await js("return !!document.querySelector('.apps li')"), 'the most used apps are listed'); shot('2-screen-time');
 
-  for (const v of ['map', 'calendar', 'wellbeing', 'recap', 'settings']) { await js(`location.hash='${v}'`); await wait(700); shot(`3-${v}`); }
+  for (const v of ['map', 'calendar', 'wellbeing', 'recap', 'sort', 'settings']) { await js(`location.hash='${v}'`); await wait(700); shot(`3-${v}`); }
   adb('shell', 'input', 'keyevent', 'KEYCODE_BACK'); await wait(800);
   check(await js("return location.hash==='#today'"), 'back button returns to Today');
 

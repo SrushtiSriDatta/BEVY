@@ -328,3 +328,80 @@ test('improvement compares the same number of days, and knows less screen time i
   assert.equal(L.improvement(st, '2026-11', '2026-12-31'), null);
   assert.ok(L.improvement(mk([{ title: 'A', dur: 60, repeat: 'daily', date: '2026-02-01', done: done('2026-02-28', '2026-03-01') }]), '2026-03', '2026-03-30'));
 });
+
+test('a messy list splits into separate things', () => {
+  assert.deepEqual(L.splitList('- assignment due Friday\n2) laundry\n\nLaundry\ncall mom, learn Python'), ['assignment due Friday', 'laundry', 'call mom', 'learn Python']);
+  assert.deepEqual(L.splitList('I have to do my assignment and laundry and call mom'), ['assignment', 'laundry', 'call mom']);
+  assert.deepEqual(L.splitList('research and write the report'), ['research and write the report']);
+  assert.deepEqual(L.splitList('gym every mon, wed and fri 7am, pay rent, and I need to buy milk.'), ['gym every mon, wed and fri 7am', 'pay rent', 'buy milk']);
+  assert.deepEqual(L.splitList(' , \n - '), []);
+});
+test('list items get a sensible deadline and length', () => {
+  const it = (s) => { const x = L.listItem(s, S, NOW); return [x.title, x.due, x.dur, !!x.fixed]; };
+  assert.deepEqual(it('assignment due monday'), ['Assignment', '2026-12-28', 60, false]);
+  assert.deepEqual(it('call mom'), ['Call mom', null, 10, false]);
+  assert.deepEqual(it('clean room this weekend'), ['Clean room', '2026-12-31', 30, false]);
+  assert.deepEqual(it('learn python someday'), ['Learn python', null, 30, false]);
+  assert.deepEqual(it('read for 45 min today'), ['Read', T, 45, false]);
+  assert.deepEqual(it('dentist tomorrow 4pm'), ['Dentist', '2026-12-26', 30, true]);
+});
+test('the plan puts deadlines first, keeps to free time and never overlaps', () => {
+  const st = mk([{ title: 'Work', cat: 'work', date: T, repeat: 'daily', times: ['11:00'], dur: 420 }]);
+  const items = ['learn python', 'report due today for 1 hour', 'project due monday for 4 hours', 'call mom', 'dentist today 7pm', 'laundry this week'].map((x) => L.listItem(x, S, NOW));
+  const p = L.planList(st, items, NOW), by = Object.fromEntries(p.rows.map((r) => [r.item.title, r]));
+  assert.equal(p.free, 50 + 60 + 150); // 10:10-11, 18-19, 19:30-22
+  assert.deepEqual(Object.fromEntries(p.rows.map((r) => [r.item.title, r.group])), { Dentist: 'set', Report: 'today', Project: 'today', Laundry: 'today', 'Call mom': 'today', 'Learn python': 'wait' });
+  assert.equal(by.Report.slots[0].time, '18:00'); assert.ok(by.Report.first);
+  assert.equal(by.Project.slots.length, 4); assert.ok(by.Project.slots.every((s) => s.time && s.date <= '2026-12-28')); assert.equal(new Set(by.Project.slots.map((s) => s.date)).size, 4);
+  const out = L.planResult(p); assert.deepEqual(out.later.map((x) => x.title), ['Learn python']);
+  const all = { ...st, tasks: [...st.tasks, ...out.tasks] };
+  for (let d = T; d <= '2027-01-02'; d = L.addDays(d, 1)) assert.deepEqual(L.clashes(L.occurrences(all, d)), []);
+  assert.ok(out.tasks.some((t) => t.title === 'Project (part 1 of 4)' && t.dur === 60)); assert.equal(out.tasks.filter((t) => t.star).length, 1);
+});
+test('a day that is too full says so, and moving an item is respected', () => {
+  const st = mk([{ title: 'Work', cat: 'work', date: T, times: ['10:00'], dur: 690 }]);
+  const a = L.listItem('essay due today', S, NOW), p = L.planList(st, [a], NOW);
+  assert.ok(p.rows[0].tight); assert.deepEqual(p.rows[0].slots, [{ date: T, time: null, dur: 60 }]);
+  const w = L.planList(st, [{ ...a, move: 'week' }], NOW).rows[0]; assert.equal(w.group, 'week'); assert.equal(w.slots[0].date, '2026-12-26');
+  assert.equal(L.planList(st, [{ ...a, move: 'wait' }], NOW).rows[0].group, 'wait');
+  const many = Array.from({ length: 6 }, (_, i) => ({ ...L.listItem(`task ${'abcdef'[i]} this week`, S, NOW) }));
+  assert.equal(L.planList(mk(), many, NOW).rows.filter((r) => r.group === 'today').length, 3);
+  const late = L.planList(mk(), [L.listItem('laundry this week', S, NOW)], new Date(2026, 11, 25, 22, 0)); assert.equal(late.free, 0); assert.equal(late.rows[0].group, 'week');
+});
+test('who someone is shapes their weekdays without overlaps', () => {
+  for (const who of ['student', 'working', 'both']) for (const [wake, bed] of [['06:30', '22:30'], ['08:30', '00:30'], ['05:00', '21:00'], ['14:00', '05:00']]) {
+    const set = { ...S, who, wake, bed }, tasks = L.routinesFor(mk(), Object.keys(L.CATS), [], set, T), day = L.occurrences({ ...mk(), settings: set, tasks }, '2027-01-04');
+    assert.ok(!tasks.some((t) => t.title === 'Work or classes')); assert.equal(tasks.some((t) => t.title === 'Classes'), who !== 'working'); assert.equal(tasks.some((t) => t.title === 'Work'), who !== 'student');
+    assert.deepEqual(L.clashes(day).map((c) => c.map((o) => `${o.task.title} ${o.time}`)), [], `${who} ${wake}`);
+  }
+});
+test('waiting items and who survive a save, and damaged ones are cleaned', () => {
+  const n = L.normalize({ ...L.emptyState(), settings: { ...S, who: 'student' }, later: [{ id: 'a', title: 'Learn', cat: 'nope', dur: 'x' }, { title: '' }, null] });
+  assert.deepEqual([n.settings.who, n.later], ['student', [{ id: 'a', title: 'Learn', cat: 'personal', dur: 30 }]]);
+  assert.deepEqual([L.normalize({ tasks: [], settings: { who: 'constructor' } }).settings.who, L.normalize({ tasks: [], settings: {} }).later], ['', []]);
+});
+
+test('the 24 hours of a day add up', () => {
+  const st = mk([{ title: 'Study', cat: 'study', date: T, times: ['07:00'], dur: 90, done: { [`${T}#0`]: true } }, { title: 'Missed', date: T, times: ['08:30'], dur: 30 }, { title: 'Later', date: T, times: ['15:00'], dur: 60 }]);
+  const h = L.dayHours(st, T, NOW);
+  assert.deepEqual([h.sleep, h.logged, h.areas, h.left, h.open], [480, false, [{ cat: 'study', min: 90 }], 60, 810]);
+  assert.equal(h.sleep + h.doneMin + h.left + h.open, 1440);
+  assert.equal(L.dayHours({ ...st, sleep: { [T]: { bed: '01:00', wake: '06:00', q: 1 } } }, T, NOW).sleep, 300);
+});
+test('the evening message uses the real day and stays kind', () => {
+  const d = (n, t, x = {}) => ({ title: n, date: T, times: [t], dur: 30, done: { [`${T}#0`]: true }, ...x });
+  const full = L.cheer(mk([d('Study', '07:00'), d('Call mom', '20:00')]), T);
+  assert.equal(full.title, 'You did everything today!'); assert.match(full.body, /2 things today, from “Study” to “Call mom”/);
+  assert.match(L.cheer(mk([d('Study', '07:00', { done: {} })]), T).body, /that is okay/);
+  const hard = L.cheer(mk([d('Study', '07:00'), d('A', '08:00', { done: {} }), d('B', '09:00', { done: {} })]), T).body;
+  assert.match(hard, /You finished “Study”/); assert.doesNotMatch(hard, /110|100|stronger|further/);
+  const y = L.cheer(mk([d('Old', '07:00', { date: '2026-12-24', done: { '2026-12-24#0': true } }), d('A', '07:00'), d('B', '08:00'), d('C', '09:00', { done: {} })]), T); assert.equal(y.title, 'Better than yesterday!');
+});
+test('the evening message is set for tonight and tomorrow, but gives way to the recap', () => {
+  const st = mk(), days = (now) => L.cheerAlarms(st, now).map((a) => [a.at.getDate(), a.at.getHours(), a.at.getMinutes()]);
+  assert.deepEqual(days(NOW), [[25, 21, 30], [26, 21, 30]]);
+  assert.deepEqual(days(new Date(2026, 11, 25, 22, 0)), [[26, 21, 30]]);
+  assert.deepEqual(days(new Date(2026, 11, 30, 9)), [[30, 21, 30]]);
+  st.settings.cheer = false; assert.deepEqual(L.cheerAlarms(st, NOW), []);
+  const owl = mk([], { settings: { ...S, wake: '09:00', bed: '01:00' } }); assert.equal(+L.cheerAlarms(owl, NOW)[0].at, +new Date(2026, 11, 26, 0, 0));
+});
