@@ -302,3 +302,4 @@ dialog::backdrop { background: #06181599; }
 .confetti { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 60; } .confetti i { position: absolute; top: -16px; width: 9px; height: 14px; border-radius: 2px; animation: fall 2.3s var(--d) ease-in forwards; }
 @keyframes fall { to { transform: translate(var(--x), 105vh) rotate(560deg); opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .confetti { display: none; } }
+.update { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 20px; padding: 14px 18px; border: 2px solid var(--link); border-radius: 14px; background: var(--panel); } .update p { flex: 1 1 260px; }

@@ -1002,6 +1002,12 @@ export function quickPicks(state, date, max = 6) {
   return out;
 }
 
+/** The newer version's number, or null. `build` is this app's own number, `tag` the latest release, like v1.0.14. */
+export function newerVersion(build, tag) {
+  const m = /^v(\d+\.\d+\.(\d+))$/.exec(tag || '');
+  return m && +build > 0 && +m[2] > +build ? m[1] : null;
+}
+
 /* ---------- calendar file (.ics) so the phone can ring ---------- */
 const icsEsc = (s) => String(s).replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
 function fold(line) {

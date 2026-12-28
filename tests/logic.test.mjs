@@ -422,3 +422,8 @@ test('happy messages change from day to day and work for areas people add', () =
   for (const cat of [...Object.keys(L.CATS), 'aGarden']) for (let i = 0, d = '2026-12-25'; i < 14; i++, d = L.addDays(d, 1)) assert.notEqual(w(cat, d), w(cat, L.addDays(d, 1)));
   assert.equal(L.dayDone(st, T), false);
 });
+
+test('a newer version is noticed, anything else is not', () => {
+  assert.equal(L.newerVersion('14', 'v1.0.15'), '1.0.15'); assert.equal(L.newerVersion('9', 'v1.0.14'), '1.0.14');
+  for (const [b, t] of [['15', 'v1.0.15'], ['16', 'v1.0.15'], ['14', undefined], ['14', 'latest'], [undefined, 'v1.0.15'], ['0', 'v1.0.15']]) assert.equal(L.newerVersion(b, t), null);
+});

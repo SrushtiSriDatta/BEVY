@@ -5,6 +5,7 @@ const OLD_KEY = 'daymap.v1'; // the app's first name
 // Inside the Android app these are the phone's own features. Null on the website.
 const native = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins : null;
 const APK = 'https://github.com/SrushtiSriDatta/BEVY/releases/latest/download/BEVY.apk';
+const LATEST = 'https://api.github.com/repos/SrushtiSriDatta/BEVY/releases/latest';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +24,7 @@ function load() {
   return L.emptyState();
 }
 let state = load();
-const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false, whole: false, moreTips: false, setup: null, recap: null, recapSpan: 'month', allWins: false, sort: null };
+const ui = { view: 'today', calMonth: null, calDay: null, goalWeek: null, showEarlier: false, mapSpan: 'day', mapFold: new Set(), screenApps: [], screenAllowed: false, whole: false, moreTips: false, setup: null, recap: null, recapSpan: 'month', allWins: false, sort: null, version: null, update: null };
 
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); queueAlarms(); return true; } catch (e) {
@@ -204,6 +205,25 @@ function missedHtml(st) {
   const names = xs.slice(0, 3).map((o) => esc(o.task.title)).join(', ');
   return `<section class="msg missed"><p><strong>Did you do ${xs.length === 1 ? 'this' : 'these'}?</strong> ${names}${xs.length > 3 ? ` and ${xs.length - 3} more` : ''}</p>
     <div class="btns"><button type="button" class="btn small primary" data-act="missed-done">${xs.length === 1 ? 'Yes, done' : 'Yes, all done'}</button><button type="button" class="btn small" data-act="missed-drop">Not today</button>${xs.length > 1 ? '<button type="button" class="link" data-act="whole">Pick one by one</button>' : ''}</div></section>`;
+}
+/** Android only: the app comes from GitHub, not a store, so BEVY itself says when a new version is out. */
+const UPDATE_KEY = 'bevy.update'; // {at: last check, tag, quiet: until when}
+const updateNote = () => { try { return JSON.parse(localStorage.getItem(UPDATE_KEY)) || {}; } catch { return {}; } };
+async function checkUpdate() {
+  if (!native?.App?.getInfo) return;
+  const me = await native.App.getInfo(), note = updateNote(), now = Date.now();
+  ui.version = me.version;
+  if (!(now - note.at < 12 * 36e5 && now >= note.at)) {
+    const res = await fetch(LATEST, { credentials: 'omit' }).catch(() => null); // offline is fine, try again later
+    if (res?.ok) { Object.assign(note, { at: now, tag: (await res.json()).tag_name }); localStorage.setItem(UPDATE_KEY, JSON.stringify(note)); }
+  }
+  const next = L.newerVersion(me.build, note.tag), was = ui.update;
+  ui.update = next;
+  if (next !== was && state.settings.ready && ui.view === 'today' && !dlg.open && !ui.setup && !document.activeElement?.matches?.('#main input')) render();
+}
+function updateCard() {
+  if (!ui.update || Date.now() < updateNote().quiet) return '';
+  return `<section class="update"><p><strong>A new BEVY is ready.</strong> Tap Update, open the downloaded file and install it. Your tasks stay. Do not uninstall the old one first.</p><div class="btns"><a class="btn small primary" href="${APK}">Update</a><button type="button" class="link" data-act="update-later">Later</button></div></section>`;
 }
 /** In the last hour before bed: what today held, said kindly. */
 function cheerCard(st) {
@@ -404,7 +424,7 @@ const views = {
     const { bed } = L.dayShape(state.settings), picks = st.min < bed - 30 ? L.quickPicks(state, st.date) : [];
     return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
       <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
-      ${recapCard(st.date)}<div class="today"><div class="t-now">${cheerCard(st)}${nowCard(st)}${missedHtml(st)}</div>
+      ${updateCard()}${recapCard(st.date)}<div class="today"><div class="t-now">${cheerCard(st)}${nowCard(st)}${missedHtml(st)}</div>
       <section class="plan t-main">${quickForm()}
         <button type="button" class="sort-open" data-act="sort-open">${icon('sort')}<span><strong>${ui.sort ? 'Go back to sorting my list' : 'Sort my list'}</strong>${state.later.length ? `${plural(state.later.length, 'thing')} can wait: ${esc(state.later.slice(0, 2).map((x) => x.title).join(', '))}${state.later.length > 2 ? '…' : ''}` : 'Too much to do? Write it all down and see what comes first.'}</span></button>
         ${picks.length ? `<div class="picks" role="group" aria-label="Add with one tap">${picks.map((p) => `<button type="button" class="cat-${p.cat}" data-act="pick" data-title="${esc(p.title)}">${icon('plus')}${esc(p.title)}</button>`).join('')}</div>` : ''}
@@ -534,6 +554,7 @@ const views = {
         <button type="button" class="btn" data-act="ics">Download calendar file</button>
         <ul class="steps"><li><strong>Google Calendar:</strong> on a computer, make a new calendar called Bevy and turn on a notification for it. Then use Settings, Import. It will show on your phone.</li><li><strong>iPhone:</strong> open the file and choose Add All.</li><li>After big changes, delete the old Bevy calendar and import a fresh file.</li></ul>`}</section>
       ${native ? '' : `<section class="block"><h2>BEVY for Android</h2><p>The app works like this website, and its reminders ring even when it is closed.</p><a class="btn primary" href="${APK}">Download the app</a><p class="hint">To bring your plan across, save a backup here and restore it in the app.</p></section>`}
+      ${ui.version ? `<section class="block"><h2>About BEVY</h2><p>You have version ${esc(ui.version)}. ${ui.update ? `Version ${esc(ui.update)} is ready. Install it over this one and your tasks stay.` : 'BEVY tells you on the Today page when a new one is out.'}</p>${ui.update ? `<a class="btn primary" href="${APK}">Update</a>` : ''}</section>` : ''}
       <section class="block"><h2>Your data</h2><p>${native ? 'Everything is stored only on this phone. Nobody else can see it, and uninstalling BEVY erases it, so save a backup every week or so.' : 'Everything is stored only in this browser. Nobody else can see it, and clearing browser data erases it, so save a backup every week or so.'}</p><p class="hint">Last backup: ${s.lastBackup ? L.fmtDate(s.lastBackup, true) : 'never'}. The backup file includes sleep and cycle notes, so keep it private.</p>
         <div class="btns"><button type="button" class="btn primary" data-act="backup">Save a backup</button><button type="button" class="btn" data-act="restore">Restore a backup</button><button type="button" class="btn danger" data-act="wipe">Erase everything</button></div>
         <input type="file" id="restore-file" accept=".json,application/json" hidden></section></div>`;
@@ -829,6 +850,7 @@ const acts = {
     commit(() => xs.forEach((o) => { if (o.task.repeat === 'none') toTomorrow(o); else o.task.skip[o.date] = true; }), once ? `Cleared. ${plural(once, 'one-time task')} moved to tomorrow.` : 'Cleared for today.');
   },
   'sleep-usual'() { const s = state.settings; commit(() => { state.sleep[today()] = { bed: s.bed, wake: s.wake, q: 2 }; }, 'Sleep logged.'); },
+  'update-later'() { localStorage.setItem(UPDATE_KEY, JSON.stringify({ ...updateNote(), quiet: Date.now() + 2 * 864e5 })); render(); toast('Okay. You can also update from Settings.'); },
   'sort-open'() { ui.sort ||= newSort(); location.hash = 'sort'; },
   'sort-back'() { readSort(); goSort(ui.sort.step - 1); },
   'sort-del'(d) { readSort(); ui.sort.items = ui.sort.items.filter((x) => x.id !== d.id); if (ui.sort.items.length) render(); else goSort(1); },
@@ -1279,6 +1301,7 @@ async function readScreen() {
 async function startNative() {
   const { LocalNotifications: LN, App } = native;
   readScreen().catch(console.error);
+  checkUpdate().catch(console.error);
   App.addListener('backButton', () => { if (dlg.open) dlg.close(); else if (ui.setup?.step > 1) acts['setup-back'](); else if (ui.setup?.again) acts['setup-close'](); else if (ui.view === 'sort' && ui.sort?.step > 1) acts['sort-back'](); else if (ui.view !== 'today') location.hash = 'today'; else App.exitApp(); });
   LN.addListener('localNotificationActionPerformed', (e) => {
     const x = e.notification.extra || {};
@@ -1323,7 +1346,7 @@ function tick() {
   reminders(before, now);
 }
 setInterval(tick, 5000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); readScreen().catch(console.error); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); readScreen().catch(console.error); checkUpdate().catch(console.error); } });
 
 route();
 { // Opened from a reminder's button while the app was closed
