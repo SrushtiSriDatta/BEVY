@@ -3,7 +3,6 @@
 export const CATS = {
   home: 'Household',
   food: 'Food',
-  grocery: 'Groceries',
   work: 'Work',
   study: 'Study',
   skill: 'New skill',
@@ -13,8 +12,8 @@ export const CATS = {
   personal: 'Personal',
 };
 // Categories that use up focus. Meals and health habits do not count as load.
-const LOAD_CATS = new Set(['home', 'grocery', 'work', 'study', 'skill', 'job', 'potd']);
-export const TINTS = ['indigo', 'mint', 'red', 'brown', ...Object.keys(CATS)]; // colour names from the stylesheet
+const LOAD_CATS = new Set(['home', 'work', 'study', 'skill', 'job', 'potd']);
+export const TINTS = ['indigo', 'mint', 'red', 'brown', 'grocery', ...Object.keys(CATS)]; // colour names from the stylesheet
 /** Every area of life: the ten that come with Bevy, as the person renamed them, then their own. */
 export function areasOf(settings) {
   const saved = settings.areas || [], hidden = settings.hiddenAreas || [];
@@ -196,7 +195,7 @@ export function clashes(occs) {
 /* ---------- quick add: turn a sentence into a task ---------- */
 const KEYWORDS = [
   ['potd', /\b(potd|leetcode|gfg|codeforces|problem of the day|daily problem)\b/i],
-  ['grocery', /\b(grocer(y|ies)|vegetables?|milk|supermarket|buy (food|fruits?|rice|bread|eggs))\b/i],
+  ['home', /\b(grocer(y|ies)|vegetables?|milk|supermarket|buy (food|fruits?|rice|bread|eggs))\b/i],
   ['job', /\b(job|jobs|resume|cv|interview|apply|application|linkedin|recruiter)\b/i],
   ['food', /\b(breakfast|lunch|dinner|snack|cook|meal|eat|tiffin)\b/i],
   ['health', /\b(water|walk|gym|exercise|workout|yoga|run|medicine|tablet|doctor|meditat\w*|sleep|stretch)\b/i],
@@ -484,7 +483,6 @@ const WINS = {
   work: [['Laptop closed. Legend status: open 💼', 'If anyone calls it urgent now, it can meet you tomorrow.'], ['Work is done. You are not at work 🎉', 'Say it slowly. Enjoy it. You earned it.'], ['That is a wrap, boss 😎', 'Your to-do list just asked for a day off.']],
   home: [['The house just whispered “thank you” 🏠', 'Quick, enjoy it before someone uses a plate.'], ['Home sweet sorted home 🧹', 'The sofa has been waiting for you. Go.'], ['Household hero spotted ✨', 'No cape needed. Maybe a cup of tea.']],
   food: [['Chef, you may leave the kitchen 👩‍🍳', 'Good food, good day, great you.'], ['Plate empty. List empty 🍽️', 'This is what a full day tastes like.'], ['Dinner is done and so is your list 😋', 'Dessert is not on the plan, but we will not tell anyone.']],
-  grocery: [['Bags in. Feet up 🛒', 'The fridge is full and so is your scorecard.'], ['You bought it all, even the milk 🥛', 'That alone deserves an award.']],
   health: [['Your body sent a thank-you note 💪', 'It says: same time tomorrow?'], ['Healthy you: 1. Excuses: 0 🏃', 'What a match. What a player.'], ['Look at you, taking care of you 💚', 'That was the most important person on the list.']],
   skill: [['New skill loading… 🚀', 'Yesterday you could not. Today you can, a little. That is how it starts.'], ['Level up! 🎮', 'Future you is taking notes and clapping.']],
   job: [['One step closer to “You are hired” 📩', 'Their inbox has no idea how lucky it is.'], ['Somebody is about to get a great teammate 🤝', 'Spoiler: it is you they get.']],
@@ -762,10 +760,10 @@ export function mentor(state, now = new Date()) {
   // Cycle
   const c = cycleInfo(state, date);
   if (c && !c.late && c.inDays > 0 && c.inDays <= 3) {
-    const have = state.groceries.some((g) => /pads?|period|tampon/i.test(g.name) && !g.done);
+    const have = state.tasks.some((t) => /pads?|period|tampon/i.test(t.title) && t.date >= addDays(date, -7) && t.repeat === 'none');
     msgs.push({
       id: 'cycle', tone: 'calm', text: `Your period may start in about ${c.inDays} day${c.inDays > 1 ? 's' : ''}. Keep the next few days a little lighter and check your supplies.`,
-      actions: have ? [] : [{ label: 'Add to groceries', act: 'add-supplies' }],
+      actions: have ? [] : [{ label: 'Remind me to buy some', act: 'add-supplies' }],
     });
   }
 
@@ -798,7 +796,6 @@ export const PRESETS = [
   { id: 'job', label: 'Job applications, weekdays', title: 'Job applications', cat: 'job', dur: 45, at: 660, days: [1, 2, 3, 4, 5], on: true },
   { id: 'home', label: 'Household work', title: 'Household work', cat: 'home', dur: 30, at: 720, on: true },
   { id: 'walk', label: 'Walk or exercise', title: 'Walk or exercise', cat: 'health', dur: 30, at: 765, on: false },
-  { id: 'grocery', label: 'Buy groceries on Saturday', title: 'Buy groceries', cat: 'grocery', dur: 60, at: 270, days: [6], on: true },
 ];
 export function buildRoutines(ids, settings, today) {
   const { wake, bed, awake } = dayShape(settings);
@@ -820,7 +817,7 @@ export function buildRoutines(ids, settings, today) {
 /** Who someone is decides which areas are ticked first and what their weekdays are built around. */
 export const WHO = {
   student: { name: 'College student', areas: ['study', 'food', 'health', 'home'] },
-  working: { name: 'Working', areas: ['work', 'food', 'health', 'home', 'grocery'] },
+  working: { name: 'Working', areas: ['work', 'food', 'health', 'home'] },
   both: { name: 'Studying and working', areas: ['study', 'work', 'food', 'health', 'home'] },
   other: { name: 'Something else', areas: [] },
 };
@@ -977,9 +974,77 @@ export function planResult(plan) {
   return { tasks, later };
 }
 
+/* ---------- my own day ----------
+   People build their day themselves, from waking up to sleeping. A block is one thing they do:
+   {id, title, cat, times, dur, days}. No times means any time that day. */
+export const ROUTINES = { same: 'The same every day', split: 'Weekends are different', change: 'My days keep changing' };
+export const ALL_DAYS = [1, 2, 3, 4, 5, 6, 0];
+/** Ideas to tap, from the areas someone picked. Only names and usual lengths; the person decides when. */
+const IDEAS = {
+  study: [['Classes', 240], ['Study', 90], ['Homework', 60]], work: [['Work', 480], ['Travel to work', 30], ['Side project', 60]],
+  food: [['Breakfast', 30], ['Lunch', 45], ['Dinner', 45], ['Cook', 45]], home: [['Household work', 45], ['Laundry', 30], ['Buy groceries', 60]],
+  health: [['Exercise', 30], ['Walk', 30], ['Nap', 60], ['Drink water', 5]], skill: [['Practise a skill', 45]], job: [['Apply for jobs', 45]], potd: [['Solve POTD', 45]],
+  personal: [['Family time', 60], ['Rest', 60]],
+};
+export function ideasFor(areas, own, blocks, who) {
+  const have = new Set(blocks.map((b) => b.title.toLowerCase())), first = WHO[who]?.areas || [];
+  const rank = (a) => (first.includes(a) ? first.indexOf(a) : 99);
+  return [...own.map((n) => ({ title: n, dur: 30, cat: `own:${n}` })),
+    ...[...[...areas].sort((a, b) => rank(a) - rank(b)), 'personal'].flatMap((cat) => (IDEAS[cat] || []).map(([title, dur]) => ({ title, dur, cat })))].filter((x) => !have.has(x.title.toLowerCase()));
+}
+const routinesNow = (state, today) => state.tasks.filter((t) => t.repeat !== 'none' && (!t.until || t.until >= today));
+const daysOf = (t) => (t.repeat === 'daily' ? [...ALL_DAYS] : ALL_DAYS.filter((d) => t.days.includes(d)));
+export const toBlock = (t) => ({ id: t.id, title: t.title, cat: t.own ? `own:${t.own}` : t.cat, times: [...t.times], dur: t.dur, days: daysOf(t) });
+export const dayBlocks = (state, today) => routinesNow(state, today).map(toBlock);
+/** One day view from wake up to bedtime: blocks in order, with the open time between them and what overlaps. */
+export function dayRows(blocks, settings, days) {
+  const { wake, bed } = dayShape(settings), mine = blocks.filter((b) => b.days.some((d) => days.includes(d)));
+  const timed = mine.filter((b) => b.times.length === 1).map((b) => { const start = dayMin(b.times[0], settings); return { block: b, start, end: start + b.dur }; }).sort((a, b) => a.start - b.start || b.end - a.end);
+  const rows = []; let at = wake, filled = 0;
+  for (const r of timed) {
+    if (r.start - at >= 15) rows.push({ gap: r.start - at, start: at, end: r.start });
+    const hit = timed.find((o) => o !== r && o.start < r.end && o.end > r.start && o.block.days.some((d) => r.block.days.includes(d)));
+    rows.push({ ...r, hit: hit?.block.title || null });
+    filled += Math.max(0, r.end - Math.max(at, r.start)); at = Math.max(at, r.end);
+  }
+  if (bed - at >= 15) rows.push({ gap: bed - at, start: at, end: bed });
+  return { rows, loose: mine.filter((b) => b.times.length !== 1), filled, awake: bed - wake };
+}
+/** The same block on weekdays and weekends is one routine, not two. */
+export function joinBlocks(blocks) {
+  const out = [];
+  for (const b of blocks) {
+    const same = out.find((x) => x.title.toLowerCase() === b.title.toLowerCase() && x.cat === b.cat && x.dur === b.dur && x.times.join() === b.times.join() && !(x.id && b.id));
+    if (same) { same.days = ALL_DAYS.filter((d) => same.days.includes(d) || b.days.includes(d)); same.id ||= b.id; } else out.push({ ...b, days: [...b.days] });
+  }
+  return out;
+}
+/** Take a block off some days. It disappears once no day is left. */
+export const dropDays = (blocks, i, days) => blocks.flatMap((b, j) => { const left = j === i ? b.days.filter((d) => !days.includes(d)) : b.days; return left.length ? [j === i ? { ...b, days: left } : b] : []; });
+/** Save the day someone built. What they did before stays in their history. Returns the new tasks. */
+export function applyDay(state, blocks, today) {
+  const fresh = [], same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const add = (b, x = {}) => { const t = newTask({ title: b.title, cat: b.cat, dur: b.dur, times: b.times, date: today, repeat: b.days.length === 7 ? 'daily' : 'weekly', days: b.days.length === 7 ? [] : b.days, ...x }); fresh.push(t); return t; };
+  const old = new Map(routinesNow(state, today).map((t) => [t.id, t]));
+  for (const b of blocks) {
+    const t = old.get(b.id);
+    if (!t) { add(b); continue; }
+    old.delete(b.id);
+    if (same(t.times, b.times) && t.dur === b.dur && same(daysOf(t), b.days)) { t.title = b.title; t.cat = b.cat; continue; }
+    // A changed time starts fresh from today, so earlier days keep the shape they really had.
+    const done = Object.fromEntries(Object.entries(t.done).filter(([k]) => k.startsWith(today) && +k.slice(11) < Math.max(1, b.times.length)));
+    add(b, { done, star: t.star, note: t.note, remind: t.remind, goalId: t.goalId, until: t.until });
+    for (const k of Object.keys(t.done)) if (k.startsWith(today)) delete t.done[k];
+    removeTask(state, t.id, today);
+  }
+  for (const id of old.keys()) removeTask(state, id, today);
+  state.tasks.push(...fresh);
+  return fresh;
+}
+
 /* ---------- one-tap tasks ---------- */
 const CHORES = {
-  home: ['Wash the dishes', 'Do the laundry', 'Take out the trash', 'Pay the bills'], grocery: ['Buy vegetables', 'Buy milk'], food: ['Cook dinner'],
+  home: ['Wash the dishes', 'Do the laundry', 'Take out the trash', 'Pay the bills', 'Buy vegetables'], food: ['Cook dinner'],
   work: ['Reply to emails'], study: ['Revise my notes'], job: ['Apply to one job'], health: ['Go for a walk'], personal: ['Call family'],
 };
 /** Short tasks to add with one tap: what this person adds most often, then common chores from their areas. */
@@ -1057,8 +1122,8 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, who: '', cheer: true, win: null };
-export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], groceries: [], sleep: {}, screen: {}, periods: [], reviews: {} });
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, who: '', cheer: true, win: null, routine: '' };
+export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
 export function normalize(raw) {
@@ -1078,7 +1143,11 @@ export function normalize(raw) {
     const id = idOk(a.id), name = str(a.name, 30).trim();
     if (name && !areas.some((x) => x.id === id)) areas.push({ id, name, tint: TINTS.includes(a.tint) ? a.tint : 'personal', focus: !!a.focus });
   }
-  const known = new Set([...Object.keys(CATS), ...areas.map((a) => a.id)]), catOk = (c) => (known.has(c) ? c : 'personal');
+  const known = new Set([...Object.keys(CATS), ...areas.map((a) => a.id)]), catOk = (c) => (known.has(c) ? c : c === 'grocery' ? 'home' : 'personal');
+  // BEVY once had a groceries page. What was still on that list now waits under "Sort my list".
+  const buy = []; let line = '';
+  for (const g of list(raw.groceries)) if (g.name && !g.done) { const n = str(g.name, 80); if (line && line.length + n.length > 110) { buy.push(line); line = ''; } line += (line ? ', ' : 'Buy ') + n; }
+  if (line) buy.push(line);
   const wake = isT(s.wake) ? s.wake : D.wake, bed = isT(s.bed) && s.bed !== wake ? s.bed : D.bed;
   return {
     v: 1,
@@ -1086,6 +1155,7 @@ export function normalize(raw) {
       name: str(s.name, 40), wake, bed,
       focusHours: num(s.focusHours, 1, 16, 8), screenLimit: num(s.screenLimit, 30, 960, 180), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
       theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
+      routine: Object.hasOwn(ROUTINES, s.routine) ? s.routine : '',
       cheer: s.cheer !== false, win: isD(obj(s.win).date) && s.win.title ? { date: s.win.date, title: str(s.win.title, 120), cat: catOk(s.win.cat) } : null, who: Object.hasOwn(WHO, s.who) ? s.who : '',
       recapSeen: /^\d{4}-(0[1-9]|1[0-2])$/.test(s.recapSeen) ? s.recapSeen : null,
       areas, hiddenAreas: Object.keys(CATS).filter((c) => c !== 'personal' && Array.isArray(s.hiddenAreas) && s.hiddenAreas.includes(c)),
@@ -1100,9 +1170,8 @@ export function normalize(raw) {
         done: keep(t.done, occKey, Boolean), skip: keep(t.skip, isD, Boolean), moved: keep(t.moved, occKey, isT),
       };
     }),
-    later: list(raw.later).filter((x) => x.title).map((x) => ({ id: idOk(x.id), title: str(x.title, 120), cat: catOk(x.cat), dur: num(x.dur, 1, 720, 30) })),
+    later: [...buy.map((title, i) => ({ id: `buy${i}`, title, cat: 'home', dur: 30 })), ...list(raw.later).filter((x) => x.title)].map((x) => ({ id: idOk(x.id), title: str(x.title, 120), cat: catOk(x.cat), dur: num(x.dur, 1, 720, 30) })),
     goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: catOk(g.cat), week: g.week, target: num(g.target, 1, 50, 1) })),
-    groceries: list(raw.groceries).filter((g) => g.name).map((g) => ({ id: idOk(g.id), name: str(g.name, 80), done: !!g.done })),
     sleep: Object.fromEntries(Object.entries(obj(raw.sleep)).filter(([k, v]) => isD(k) && v && isT(v.bed) && isT(v.wake)).map(([k, v]) => [k, { bed: v.bed, wake: v.wake, q: num(v.q, 1, 3, 2) }])),
     screen: Object.fromEntries(Object.entries(obj(raw.screen)).filter(([k, v]) => isD(k) && Number.isFinite(v)).map(([k, v]) => [k, num(v, 0, 1440, 0)])),
     periods: [...new Set((Array.isArray(raw.periods) ? raw.periods : []).filter(isD))].sort(),

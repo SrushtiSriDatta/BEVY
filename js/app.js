@@ -50,7 +50,6 @@ const PATHS = {
   map: '<circle cx="12" cy="12" r="3"/><circle cx="4.5" cy="5" r="1.8"/><circle cx="19.5" cy="5" r="1.8"/><circle cx="4.5" cy="19" r="1.8"/><circle cx="19.5" cy="19" r="1.8"/><path d="M9.8 9.8L6 6.4M14.2 9.8L18 6.4M9.8 14.2L6 17.6M14.2 14.2l3.8 3.4"/>',
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 2.8V7M16 2.8V7"/>',
   goals: '<path d="M5 21V4M5 4.5h12.5l-3 4 3 4H5"/>',
-  groceries: '<path d="M3.5 9.5h17l-1.8 10.5H5.3zM8 9.5l3-6M16 9.5l-3-6"/>',
   wellbeing: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
   settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
   recap: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
@@ -225,6 +224,54 @@ function updateCard() {
   if (!ui.update || Date.now() < updateNote().quiet) return '';
   return `<section class="update"><p><strong>A new BEVY is ready.</strong> Tap Update, open the downloaded file and install it. Your tasks stay. Do not uninstall the old one first.</p><div class="btns"><a class="btn small primary" href="${APK}">Update</a><button type="button" class="link" data-act="update-later">Later</button></div></section>`;
 }
+/** Step 3: an empty day from waking up to sleeping, filled by the person. */
+const VIEW_DAYS = { week: [1, 2, 3, 4, 5], weekend: [6, 0] };
+const setupDays = (u) => (u.kind === 'split' ? VIEW_DAYS[u.view] : L.ALL_DAYS);
+const dayNames = (days) => (days.length === 7 ? 'Every day' : days.join() === '1,2,3,4,5' ? 'Weekdays' : days.join() === '6,0' ? 'Weekends' : days.map((d) => L.DAY_NAMES[d].slice(0, 3)).join(', '));
+const blockCat = (cat) => (cat.startsWith('own:') ? 'personal' : cat);
+const setupIdeas = (u) => L.ideasFor(u.areas, [...L.areasOf(state.settings).filter((a) => a.own).map((a) => a.name), ...u.own], u.blocks, u.who);
+function dayBuilder(u) {
+  const set = setupSettings(u), days = setupDays(u), v = L.dayRows(u.blocks, set, days), sleep = 1440 - v.awake, ideas = setupIdeas(u).slice(0, 14);
+  const note = (b) => (days.every((d) => b.days.includes(d)) && (u.kind !== 'split' || b.days.length === days.length) ? '' : `, ${dayNames(b.days)}`);
+  const row = (b, time, meta, hit) => { const i = u.blocks.indexOf(b); return `<li class="d-block cat-${blockCat(b.cat)}"><span class="row-time">${time}</span><button type="button" class="d-main" data-act="block" data-n="${i}"><strong>${esc(b.title)}</strong><span>${meta}${note(b)}</span>${hit ? `<span class="tight">Same time as ${esc(hit)}</span>` : ''}</button><button type="button" class="btn icon plain" data-act="block-del" data-n="${i}" aria-label="Remove ${esc(b.title)}">${icon('x')}</button></li>`; };
+  const tab = (k, l) => `<button type="button" class="btn" data-act="day-view" data-n="${k}" aria-pressed="${u.view === k}">${l}</button>`;
+  return `<h1>${u.kind === 'change' ? 'What do you want in your days?' : 'Make your day yours'}</h1>
+    <p>${u.kind === 'change' ? 'Add what you want to do and how long it takes. No fixed times needed.' : 'Fill it the way you live it, from waking up to sleeping. Leave open whatever you like.'}</p>
+    ${u.kind === 'split' ? `<div class="btns span">${tab('week', 'Weekdays')}${tab('weekend', 'Weekends')}${u.view === 'weekend' && !v.rows.some((r) => r.block) && u.blocks.length ? '<button type="button" class="link" data-act="day-copy">Copy my weekdays</button>' : ''}</div>` : ''}
+    <div class="ideas"><h2>Tap to add</h2><div class="picks">${ideas.map((x) => `<button type="button" class="cat-${blockCat(x.cat)}" data-act="idea" data-title="${esc(x.title)}">${icon('plus')}${esc(x.title)}</button>`).join('')}</div>
+      <button type="button" class="btn" data-act="block">${icon('plus')} Something of my own</button></div>
+    <ol class="d-day"><li class="d-end"><span class="row-time">${L.fmtTime(u.wake)}</span><strong>Wake up</strong></li>
+      ${v.rows.map((r) => (r.gap ? `<li class="d-gap"><span class="row-time"></span><button type="button" data-act="block" data-time="${L.toTime(r.start)}">${L.fmtDur(r.gap)} open. Tap to add</button></li>` : row(r.block, L.fmtTime(r.start), `until ${L.fmtTime(r.end)}, ${L.fmtDur(r.block.dur)}`, r.hit))).join('')}
+      <li class="d-end"><span class="row-time">${L.fmtTime(u.bed)}</span><strong>Sleep</strong><span>${L.fmtDur(sleep)}</span></li></ol>
+    ${v.loose.length ? `<section><h2>Any time in the day</h2><ul class="d-day">${v.loose.map((b) => row(b, '', b.times.length ? `${b.times.length} times a day` : L.fmtDur(b.dur))).join('')}</ul></section>` : ''}
+    <p class="hint">${v.filled ? `You have planned ${L.fmtDur(v.filled)} of your ${L.fmtDur(v.awake)} awake. ` : ''}Open time is good. You can change all of this later.</p>
+    ${u.blocks.length || u.again ? '' : '<button type="button" class="link" data-act="day-example">Not sure? Show me an example day I can change</button>'}
+    <div>${state.settings.notify ? '' : `<label class="check"><input type="checkbox" name="remind"${u.remind ? ' checked' : ''}> Remind me when it is time</label>`}
+    <label class="check"><input type="checkbox" name="cycleOn"${u.cycleOn ? ' checked' : ''}> Track my menstrual cycle</label></div>
+    <div class="btns"><button class="btn primary big">${u.again ? 'Save my day' : u.blocks.length ? 'Start my day' : 'Start with an open day'}</button><button type="button" class="link" data-act="setup-back">Back</button></div>`;
+}
+/** Add or change one block of the day. `b` may come from an idea and have no place in the list yet. */
+function blockDialog(b, n) {
+  const u = ui.setup, set = setupSettings(u), any = !b.times.length, many = b.times.length > 1, start = b.times[0] || L.toTime(L.toMin(u.wake) + 30);
+  const areas = [...L.areasOf(state.settings).filter((a) => !a.own && (u.areas.has(a.id) || a.id === 'personal' || a.id === b.cat)).map((a) => [a.id, a.name]), ...L.areasOf(state.settings).filter((a) => a.own).map((a) => [a.id, a.name]), ...u.own.map((x) => [`own:${x}`, x])];
+  const cat = areas.some(([k]) => k === b.cat) ? b.cat : areas.find(([, l]) => `own:${l}` === b.cat)?.[0] || 'personal';
+  const lens = [5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 480]; if (!lens.includes(b.dur)) lens.push(b.dur);
+  openDialog(n === null ? 'Add to my day' : 'Change this', `<form data-form="block" data-n="${n ?? ''}" class="fields">
+    <label>What do you do? <input name="title" maxlength="120" value="${esc(b.title)}" placeholder="Prayer, gym, night shift, time with kids" required></label>
+    ${many ? `<p>${b.times.length} times a day, from ${L.fmtTime(b.times[0])} to ${L.fmtTime(b.times.at(-1))}. You can change the times later in Settings, under Water times or by tapping the task.</p>` : `<fieldset class="seg"><legend>When?</legend>${[['set', 'At a set time'], ['any', 'Any time that day']].map(([k, l]) => `<label><input type="radio" name="when" value="${k}"${(k === 'any') === any ? ' checked' : ''}><span>${l}</span></label>`).join('')}</fieldset>
+    <div class="pair b-set"><label>From <input type="time" name="from" value="${start}" required></label><label>Until <input type="time" name="to" value="${L.toTime(L.dayMin(start, set) + b.dur)}" required></label></div>
+    <label class="b-any">For how long? <select name="dur">${lens.sort((x, y) => x - y).map((m) => `<option value="${m}"${m === b.dur ? ' selected' : ''}>${L.fmtDur(m)}</option>`).join('')}</select></label>`}
+    <div><p class="lbl">On which days?</p>${dayToggles('days', b.days)}</div>
+    <label>Area <select name="cat">${areas.map(([k, l]) => `<option value="${esc(k)}"${k === cat ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <div class="btns"><button class="btn primary">${n === null ? 'Add to my day' : 'Save'}</button>${n === null ? '' : `<button type="button" class="btn danger" data-act="block-del" data-n="${n}">Remove</button>`}</div></form>`);
+  $('form', dlg).dataset.times = JSON.stringify(b.times);
+  syncBlock();
+}
+function syncBlock() {
+  const f = $('form[data-form=block]', dlg); if (!f?.elements.when) return;
+  const any = f.elements.when.value === 'any';
+  $('.b-set', f).hidden = any; $('.b-any', f).hidden = !any;
+}
 /** In the last hour before bed: what today held, said kindly. */
 function cheerCard(st) {
   const w = state.settings.win;
@@ -246,7 +293,7 @@ function hoursHtml() {
     <ul>${parts.map((p) => `<li><i class="${p.k}"></i>${esc(p.name)} <strong>${L.fmtDur(p.min)}</strong></li>`).join('')}</ul></section>`;
 }
 function comingUp(st) {
-  const next = st.occs.filter((o) => o.start !== null && !o.done && o.start > st.min).filter((o, i, xs) => xs.findIndex((x) => x.id === o.id) === i).slice(0, 4), any = st.anytime.slice(0, 4);
+  const next = st.occs.filter((o) => o.start !== null && !o.done && o.start > st.min).filter((o, i, xs) => xs.findIndex((x) => x.id === o.id) === i).slice(0, 4), any = st.anytime.slice(0, 8);
   return `${next.length ? `<ol class="line">${next.map((o) => rowHtml(o, st)).join('')}</ol>` : '<p class="hint">Nothing else has a set time today.</p>'}
     ${any.length ? `<h3>Any time</h3><ul class="line loose">${any.map((o) => rowHtml(o, st)).join('')}</ul>` : ''}`;
 }
@@ -255,27 +302,17 @@ function comingUp(st) {
    What someone wants comes first, then their hours, then a ready-made plan they can change. */
 function newSetup(again) {
   const s = state.settings;
-  return { step: 1, again, who: s.who, name: s.name, wake: s.wake, bed: s.bed, cycleOn: s.cycleOn, remind: true, lines: '', own: [], rows: null,
+  return { step: 1, again, who: s.who, name: s.name, wake: s.wake, bed: s.bed, cycleOn: s.cycleOn, remind: true, own: [], kind: s.routine || '', view: 'week', blocks: again ? L.dayBlocks(state, today()) : [],
     areas: new Set(again ? L.areasOf(s).filter((a) => !a.own && !a.hidden).map((a) => a.id) : []) };
 }
-const setupSettings = (u) => ({ ...state.settings, who: u.who, name: u.name.trim(), wake: u.wake, bed: u.bed, cycleOn: u.cycleOn });
-const SPAN = { daily: 'Every day', weekdays: 'Weekdays', weekends: 'Weekends', sat: 'Saturdays', sun: 'Sundays' };
-const SPAN_DAYS = { weekdays: [1, 2, 3, 4, 5], weekends: [6, 0], sat: [6], sun: [0] };
-const spanOf = (t) => (t.repeat === 'daily' ? 'daily' : Object.keys(SPAN_DAYS).find((k) => SPAN_DAYS[k].join() === t.days.join()));
+const setupSettings = (u) => ({ ...state.settings, who: u.who, routine: u.kind, name: u.name.trim(), wake: u.wake, bed: u.bed, cycleOn: u.cycleOn });
 /** Keep what has been filled in, because every step redraws the page. */
 function readSetup() {
   const f = $('form.welcome'), u = ui.setup; if (!f || !u) return;
   const e = f.elements;
   if (u.step === 1) { u.areas = new Set($$('input[name=area]:checked', f).map((x) => x.value)); u.who = $('input[name=who]:checked', f)?.value || ''; }
-  if (u.step === 2) Object.assign(u, { name: e.name.value, wake: e.wake.value, bed: e.bed.value });
-  if (u.step === 3) {
-    Object.assign(u, { lines: e.own.value, remind: e.remind ? e.remind.checked : false, cycleOn: e.cycleOn.checked });
-    u.rows.forEach((r, i) => {
-      r.on = e[`on${i}`].checked; const v = e[`span${i}`].value;
-      r.task.repeat = v === 'daily' ? 'daily' : 'weekly'; r.task.days = SPAN_DAYS[v] || [];
-      if (e[`time${i}`]?.value) r.task.times = [e[`time${i}`].value];
-    });
-  }
+  if (u.step === 2) Object.assign(u, { kind: $('input[name=kind]:checked', f)?.value || '', name: e.name.value, wake: e.wake.value, bed: e.bed.value });
+  if (u.step === 3) Object.assign(u, { remind: e.remind ? e.remind.checked : false, cycleOn: e.cycleOn.checked });
 }
 function setupHtml() {
   const u = (ui.setup ||= newSetup(false)), s = state.settings;
@@ -286,20 +323,14 @@ function setupHtml() {
       <fieldset class="pick"><legend class="vh">Areas of life</legend>${L.areasOf(s).filter((a) => !a.own && a.id !== 'personal').map((a) => `<label class="cat-${a.id}"><input type="checkbox" name="area" value="${a.id}"${u.areas.has(a.id) ? ' checked' : ''}><span><i></i>${esc(a.name)}</span></label>`).join('')}
         ${[...L.areasOf(s).filter((a) => a.own).map((a) => `<span class="mine cat-${a.id}"><i></i>${esc(a.name)}</span>`), ...u.own.map((n, i) => `<span class="mine"><i></i>${esc(n)}<button type="button" data-act="own-del" data-n="${i}" aria-label="Remove ${esc(n)}">${icon('x')}</button></span>`)].join('')}</fieldset>
       <div class="own"><label for="own-area">Something else? Add your own</label><div class="add"><input id="own-area" maxlength="30" placeholder="Garden, music, prayer" enterkeyhint="done"><button type="button" class="btn" data-act="own-add">Add</button></div></div>
-      <div class="btns"><button class="btn primary big">Next</button>${u.again ? '' : '<button type="button" class="link" data-act="setup-basics">Not sure? Start with the basics</button>'}</div>`,
-    2: () => `<h1>When does your day run?</h1><p>BEVY fits everything between these two times.</p>
+      <div class="btns"><button class="btn primary big">Next</button></div>`,
+    2: () => `<h1>How do your days go?</h1><p>There is no right answer. BEVY follows you.</p>
+      <fieldset class="pick kinds"><legend class="vh">How do your days go?</legend>${[['same', 'One routine, weekends and holidays too'], ['split', 'One plan for weekdays, another for weekends'], ['change', 'I choose what to do, and do it when it suits me']].map(([k, d]) => `<label><input type="radio" name="kind" id="kind-${k}" value="${k}"${u.kind === k ? ' checked' : ''}><span><b>${L.ROUTINES[k]}<small>${d}</small></b></span></label>`).join('')}</fieldset>
       <div class="fields"><div class="pair"><label>I wake up at <input type="time" name="wake" value="${u.wake}" required></label><label>I go to bed at <input type="time" name="bed" value="${u.bed}" required></label></div>
+      <p class="hint">Any hours are fine. If you work at night and sleep in the day, enter it just like that.</p>
       <label>What should I call you? <input name="name" maxlength="40" value="${esc(u.name)}" autocomplete="given-name"></label></div>
       <div class="btns"><button class="btn primary big">Next</button><button type="button" class="link" data-act="setup-back">Back</button></div>`,
-    3: () => `<h1>${u.rows.length ? 'Your plan is ready' : 'Anything to add?'}</h1><p>${u.rows.length ? 'Change a time or untick what you do not want. You can change all of it later.' : 'Everything you chose is already in your plan.'}</p>
-      ${u.rows.length ? `<ul class="plan-rows">${u.rows.map(({ on, task: t }, i) => `<li class="cat-${t.own ? 'personal' : t.cat}"><label><input type="checkbox" name="on${i}"${on ? ' checked' : ''}><span>${esc(t.title)}</span></label>
-        <div>${t.times.length > 1 ? `<span class="hint">${plural(t.times.length, 'time')} a day</span>` : `<input type="time" name="time${i}" value="${t.times[0]}" aria-label="Time for ${esc(t.title)}" required>`}
-        <select name="span${i}" aria-label="Days for ${esc(t.title)}">${Object.entries(SPAN).map(([k, v]) => `<option value="${k}"${k === spanOf(t) ? ' selected' : ''}>${v}</option>`).join('')}</select></div></li>`).join('')}</ul>` : ''}
-      <label class="own">Add more in your own words, one per line <textarea name="own" rows="2" maxlength="2000" placeholder="Practise guitar daily 7pm for 30m">${esc(u.lines)}</textarea></label>
-      <div>${s.notify ? '' : `<label class="check"><input type="checkbox" name="remind"${u.remind ? ' checked' : ''}> Remind me when it is time</label>`}
-      <label class="check"><input type="checkbox" name="cycleOn"${u.cycleOn ? ' checked' : ''}> Track my menstrual cycle</label></div>
-      <div class="btns"><button class="btn primary big">${u.again ? 'Save my BEVY' : 'Start my day'}</button><button type="button" class="link" data-act="setup-back">Back</button></div>
-      ${u.again ? '' : '<p class="hint">Too much on your mind? Next, tap “Sort my list” and BEVY will help you decide what comes first.</p>'}`,
+    3: () => dayBuilder(u),
   }[u.step]();
   return `<form class="welcome" data-form="welcome">${u.again ? '<button type="button" class="link" data-act="setup-close">Close without changes</button>'
     : u.step === 1 ? `<div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div>${!native && /Android/.test(navigator.userAgent) ? `<a class="btn" href="${APK}">Get the Android app</a>` : ''}` : ''}
@@ -420,7 +451,6 @@ const views = {
       return `<li class="cat-${t.cat}"><div><strong>${esc(t.title)}</strong><span>${mine.filter((o) => o.done).length} of ${mine.length}${next ? `, next at ${L.fmtTime(next.start)}` : ''}</span></div>
       <div class="pips">${mine.map((o) => `<button type="button" data-act="toggle" data-id="${t.id}" data-key="${o.key}" aria-pressed="${o.done}" aria-label="${esc(t.title)} at ${L.fmtTime(o.start)}"></button>`).join('')}</div><button type="button" class="link" data-act="times" data-id="${t.id}">Choose my times</button></li>`;
     }).join('');
-    const left = state.groceries.filter((g) => !g.done);
     const { bed } = L.dayShape(state.settings), picks = st.min < bed - 30 ? L.quickPicks(state, st.date) : [];
     return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
       <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
@@ -429,10 +459,10 @@ const views = {
         <button type="button" class="sort-open" data-act="sort-open">${icon('sort')}<span><strong>${ui.sort ? 'Go back to sorting my list' : 'Sort my list'}</strong>${state.later.length ? `${plural(state.later.length, 'thing')} can wait: ${esc(state.later.slice(0, 2).map((x) => x.title).join(', '))}${state.later.length > 2 ? '…' : ''}` : 'Too much to do? Write it all down and see what comes first.'}</span></button>
         ${picks.length ? `<div class="picks" role="group" aria-label="Add with one tap">${picks.map((p) => `<button type="button" class="cat-${p.cat}" data-act="pick" data-title="${esc(p.title)}">${icon('plus')}${esc(p.title)}</button>`).join('')}</div>` : ''}
         <div class="sub"><h2>${whole ? 'My whole day' : 'Coming up'}</h2><button type="button" class="link" data-act="whole" aria-expanded="${whole}">${whole ? 'Show less' : 'See my whole day'}</button></div>
-        ${whole ? `${ribbon(st)}${timeline(st.date)}` : comingUp(st)}</section>
+        ${whole ? `${ribbon(st)}${timeline(st.date)}` : comingUp(st)}
+        <button type="button" class="link" data-act="setup-day">Change my day</button></section>
       <div class="t-tips">${mentorHtml(st)}
         ${tally ? `<section class="habits"><h2>Through the day</h2><ul>${tally}</ul></section>` : ''}
-        ${left.length ? `<section><h2>To buy</h2><p>${left.slice(0, 6).map((g) => esc(g.name)).join(', ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''}. <a href="#groceries">Open list</a></p></section>` : ''}
         ${!state.settings.notify && !state.settings.notifyAsked ? `<section class="ask">${icon('bell')}<p><strong>Want a nudge when it is time?</strong></p><div class="btns"><button type="button" class="btn primary small" data-act="notify">Turn on reminders</button><button type="button" class="link" data-act="notify-no">Not now</button></div></section>` : ''}
       </div></div>`;
   },
@@ -508,15 +538,6 @@ const views = {
       <section class="block"><h2>Routines, last 14 days</h2>${routines ? `<ul class="routines">${routines}</ul>` : '<p>Add a task with “daily” or “every Monday” and it appears here.</p>'}</section>`;
   },
 
-  groceries() {
-    const a = state.groceries.filter((g) => !g.done), b = state.groceries.filter((g) => g.done);
-    const li = (g) => `<li class="${g.done ? 'done' : ''}"><button type="button" class="tick" data-act="gro-toggle" data-id="${g.id}" aria-pressed="${g.done}" aria-label="${esc(g.name)}, bought">${icon('check')}</button><span>${esc(g.name)}</span><button type="button" class="btn icon plain" data-act="gro-del" data-id="${g.id}" aria-label="Remove ${esc(g.name)}">${icon('x')}</button></li>`;
-    return `<header class="head"><h1>Groceries</h1><div class="btns"><button type="button" class="btn" data-act="plan-trip">Plan a shopping trip</button></div></header>
-      <div class="narrow"><form class="quick-add" data-form="grocery" autocomplete="off"><label for="gq">Add items, separated by commas</label><div><input id="gq" name="q" maxlength="400" placeholder="Rice, tomatoes, curd"><button class="btn primary">Add</button></div></form>
-      ${a.length ? `<ul class="shop">${a.map(li).join('')}</ul>` : `<div class="blank"><h2>${b.length ? 'Everything is bought' : 'Your list is empty'}</h2><p>Add things the moment you notice they are running out.</p></div>`}
-      ${b.length ? `<div class="sub"><h2>Bought</h2><button type="button" class="link" data-act="gro-clear">Clear bought items</button></div><ul class="shop">${b.map(li).join('')}</ul>` : ''}</div>`;
-  },
-
   wellbeing() {
     const t = today(), s = L.sleepSummary(state, t), { wake, bed } = L.dayShape(state.settings);
     const gap = s.avg === null ? null : s.target - s.avg;
@@ -534,7 +555,7 @@ const views = {
 
   settings() {
     const s = state.settings;
-    return `<header class="head"><h1>Settings</h1><div class="btns"><button type="button" class="btn primary" data-act="setup-again">Personalise BEVY again</button></div></header><div class="well">
+    return `<header class="head"><h1>Settings</h1><div class="btns"><button type="button" class="btn primary" data-act="setup-day">Change my day</button><button type="button" class="btn" data-act="setup-again">Set up BEVY again</button></div></header><div class="well">
       <section class="block"><h2>You and your day</h2><form data-form="settings" class="fields">
         <label>Name <input name="name" maxlength="40" value="${esc(s.name)}"></label>
         <div class="pair"><label>Wake up <input type="time" name="wake" value="${s.wake}" required></label><label>Bedtime <input type="time" name="bed" value="${s.bed}" required></label></div>
@@ -668,7 +689,7 @@ function cycleHtml(t) {
 }
 
 /* ---------- render ---------- */
-const NAV = [['today', 'Today'], ['map', 'Map'], ['calendar', 'Calendar'], ['goals', 'Goals'], ['groceries', 'Groceries'], ['wellbeing', 'Wellbeing'], ['recap', 'Review'], ['settings', 'Settings']];
+const NAV = [['today', 'Today'], ['map', 'Map'], ['calendar', 'Calendar'], ['goals', 'Goals'], ['wellbeing', 'Wellbeing'], ['recap', 'Review'], ['settings', 'Settings']];
 const wideMq = matchMedia('(min-width: 1021px)');
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function render() {
@@ -676,14 +697,12 @@ function render() {
   document.documentElement.dataset.theme = s.theme === 'auto' ? (darkMq.matches ? 'dark' : 'light') : s.theme;
   native?.SystemBars?.setStyle({ style: document.documentElement.dataset.theme === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {});
   const setup = !s.ready || !!ui.setup, view = setup ? 'welcome' : ui.view;
-  // Someone who does not want groceries should not carry the tab around, unless it still holds a list.
-  const nav = NAV.filter(([k]) => k !== 'groceries' || k === view || state.groceries.length || !s.hiddenAreas.includes('grocery'));
   $('#area-tints').textContent = s.areas.map((a) => `.cat-${a.id}{--c:var(--${a.tint})}`).join('');
   // Redrawing replaces the elements, so remember what had focus and hand it back.
   const f = document.activeElement;
   const sel = f && $('#main').contains(f) ? (f.id ? `#${CSS.escape(f.id)}` : f.dataset.act ? ['act', 'id', 'key', 'date', 'n'].filter((k) => f.dataset[k]).map((k) => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : null) : null;
   document.body.classList.toggle('no-nav', setup);
-  $('#nav').innerHTML = !setup ? `<p class="brand"><img src="icons/icon-192.png" alt="" width="36" height="36"> BEVY</p>${nav.map(([k, v]) => `<a href="#${k}"${k === (view === 'sort' ? 'today' : view) ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
+  $('#nav').innerHTML = !setup ? `<p class="brand"><img src="icons/icon-192.png" alt="" width="36" height="36"> BEVY</p>${NAV.map(([k, v]) => `<a href="#${k}"${k === (view === 'sort' ? 'today' : view) ? ' aria-current="page"' : ''}>${icon(k)}<span>${v}</span></a>`).join('')}` : '';
   $('#main').innerHTML = `${!setup ? `<a class="gear" href="#settings" aria-label="Settings"${view === 'settings' ? ' aria-current="page"' : ''}>${icon('settings')}</a>` : ''}${views[view]()}`;
   document.title = view === 'today' || view === 'welcome' ? 'Bevy' : `${view === 'sort' ? 'Sort my list' : NAV.find(([k]) => k === view)[1]} | Bevy`;
   if (sel) $('#main').querySelector(sel)?.focus({ preventScroll: true });
@@ -858,7 +877,33 @@ const acts = {
   'setup-again'() { ui.setup = newSetup(true); goSetup(1); },
   'setup-close'() { ui.setup = null; render(); scrollTo(0, 0); },
   'setup-back'() { readSetup(); goSetup(ui.setup.step - 1); },
-  'setup-basics'() { ui.setup.areas = new Set(['home', 'food', 'grocery', 'work', 'health']); goSetup(2); },
+  'setup-day'() { ui.setup = newSetup(true); ui.setup.kind ||= 'same'; goSetup(3); },
+  'day-view'(d) { readSetup(); ui.setup.view = d.n; render(); },
+  'day-copy'() { readSetup(); const u = ui.setup; u.blocks.push(...u.blocks.filter((b) => !b.days.some((x) => VIEW_DAYS.weekend.includes(x))).map((b) => ({ ...b, id: null, days: [...VIEW_DAYS.weekend] }))); render(); },
+  'day-example'() { readSetup(); const u = ui.setup; u.blocks = L.routinesFor(state, [...u.areas], u.own, setupSettings(u), today()).map((t) => ({ ...L.toBlock(t), id: null })); render(); toast('Only an example. Change or remove anything.'); },
+  idea(d) {
+    readSetup();
+    const u = ui.setup, x = setupIdeas(u).find((i) => i.title === d.title), days = setupDays(u); if (!x) return;
+    if (x.title === 'Drink water') { // a small habit through the day, not one block
+      u.blocks.push({ id: null, title: x.title, cat: x.cat, dur: 5, days: [...L.ALL_DAYS], times: L.buildRoutines(['water'], setupSettings(u), today())[0].times }); render(); toast('Added, every 2 hours.'); return;
+    }
+    const gap = L.dayRows(u.blocks, setupSettings(u), days).rows.find((r) => r.gap >= x.dur);
+    blockDialog({ ...x, days: [...days], times: u.kind === 'change' || !gap ? [] : [L.toTime(gap.start)] }, null);
+  },
+  block(d) {
+    readSetup();
+    const u = ui.setup;
+    if (d.n) { blockDialog(u.blocks[+d.n], +d.n); return; }
+    blockDialog({ title: '', cat: 'personal', dur: 60, days: [...setupDays(u)], times: d.time ? [d.time] : u.kind === 'change' ? [] : [L.toTime(L.dayRows(u.blocks, setupSettings(u), setupDays(u)).rows.find((r) => r.gap)?.start ?? L.toMin(u.wake) + 30)] }, null);
+  },
+  'block-del'(d) {
+    readSetup();
+    // With separate weekends, removing something there leaves the weekdays alone, and the other way round.
+    const u = ui.setup, before = u.blocks, { title } = before[+d.n];
+    u.blocks = L.dropDays(before, +d.n, setupDays(u));
+    if (dlg.open) dlg.close(); else render();
+    toast(`${title} removed${u.kind === 'split' ? ` from your ${u.view === 'week' ? 'weekdays' : 'weekends'}` : ''}.`, () => { u.blocks = before; render(); });
+  },
   'own-add'() {
     const i = $('#own-area'), name = i.value.trim(); if (!name) { i.focus(); return; }
     const same = L.findArea(state.settings, name);
@@ -944,11 +989,7 @@ const acts = {
       state.tasks.forEach((t) => { if (t.goalId === d.id) t.goalId = null; });
     }, 'Goal and its unfinished sessions deleted.');
   },
-  'gro-toggle'(d) { commit(() => { const g = state.groceries.find((x) => x.id === d.id); g.done = !g.done; }); },
-  'gro-del'(d) { commit(() => { state.groceries = state.groceries.filter((g) => g.id !== d.id); }, 'Removed.'); },
-  'gro-clear'() { commit(() => { state.groceries = state.groceries.filter((g) => !g.done); }, 'Cleared.'); },
-  'plan-trip'() { const d = L.addDays(today(), 1); taskDialog(L.newTask({ title: 'Buy groceries', cat: 'grocery', date: d, dur: 60, times: [L.findSlot(state, d, 60, 1020) || '18:00'] }), d); },
-  'add-supplies'() { commit(() => state.groceries.push({ id: L.uid(), name: 'Pads or period supplies', done: false }), 'Added to groceries.'); },
+  'add-supplies'() { commit(() => state.tasks.push(L.newTask({ title: 'Buy period supplies', cat: 'health', date: today(), dur: 20 })), 'Added for any time today.'); },
   'log-sleep'() {
     const t = today(), n = state.sleep[t] || { bed: state.settings.bed, wake: state.settings.wake, q: 2 };
     openDialog('Last night', `<form data-form="sleep" class="fields"><div class="pair"><label>Fell asleep <input type="time" name="bed" value="${n.bed}" required></label><label>Woke up <input type="time" name="wake" value="${n.wake}" required></label></div>
@@ -1023,14 +1064,6 @@ const forms = {
     const { dateGiven, ...rest } = p;
     commit(() => state.tasks.push(L.newTask(rest)), `Added: ${L.describeWhen(p, today())}.`);
     const i = $('#qa'); if (i) { i.value = ''; i.focus({ preventScroll: true }); }
-  },
-  grocery(f, fd) {
-    const have = new Set(state.groceries.filter((g) => !g.done).map((g) => g.name.toLowerCase()));
-    const names = fd.get('q').split(/[,\n]/).map((x) => x.trim().slice(0, 80)).filter((x) => x && !have.has(x.toLowerCase()) && have.add(x.toLowerCase()));
-    f.reset();
-    if (!names.length) return;
-    commit(() => names.forEach((n) => state.groceries.push({ id: L.uid(), name: n[0].toUpperCase() + n.slice(1), done: false })));
-    $('#gq').value = ''; $('#gq').focus();
   },
   task(f, fd) {
     const t = findTask(f.dataset.id) || draft; if (!t) return;
@@ -1124,6 +1157,22 @@ const forms = {
       cycleOn: fd.has('cycleOn'), cycleLen: +fd.get('cycleLen'), periodLen: +fd.get('periodLen'),
     }), 'Settings saved.');
   },
+  block(f, fd) {
+    const u = ui.setup, old = f.dataset.n === '' ? null : u.blocks[+f.dataset.n], days = L.ALL_DAYS.filter((d) => fd.getAll('days').includes(String(d)));
+    if (!days.length) { toast('Pick at least one day.'); return; }
+    const b = { id: old?.id || null, title: fd.get('title').trim(), cat: fd.get('cat'), days, times: JSON.parse(f.dataset.times), dur: old?.dur || 5 };
+    if (!b.title) { f.elements.title.focus(); return; }
+    if (f.elements.when) {
+      if (fd.get('when') === 'any') Object.assign(b, { times: [], dur: +fd.get('dur') });
+      else {
+        b.times = [fd.get('from')]; b.dur = (L.toMin(fd.get('to')) - L.toMin(fd.get('from')) + 1440) % 1440;
+        if (!b.dur) { toast('Start and end cannot be the same.'); return; }
+        if (b.dur > 720) { toast('One block can be up to 12 hours. Check the AM and PM, or split it in two.', null, '', 7000); return; }
+      }
+    }
+    if (old) u.blocks[+f.dataset.n] = b; else u.blocks.push(b);
+    dlg.close();
+  },
   sort() {
     readSort();
     const u = ui.sort;
@@ -1151,31 +1200,25 @@ const forms = {
       goSetup(2); return;
     }
     if (u.step === 2) {
+      if (!u.kind) { toast('Pick the one that sounds like you.'); return; }
       if (u.wake === u.bed) { toast('Wake up and bedtime cannot be the same.'); return; }
-      const key = JSON.stringify([u.who, u.wake, u.bed, [...u.areas].sort(), u.own]);
-      // Going back and forth keeps changed times, unless the answers behind them changed.
-      if (u.key !== key) { u.key = key; u.rows = L.routinesFor(state, [...u.areas], u.own, setupSettings(u), today()).map((task) => ({ on: true, task })); }
       goSetup(3); return;
     }
-    const fresh = [];
     commit(() => {
       const s = state.settings;
-      // Someone at work all day needs a higher limit before BEVY calls a day too full.
-      if (['working', 'both'].includes(u.who) && s.focusHours === L.DEFAULT_SETTINGS.focusHours) s.focusHours = 10;
       Object.assign(s, setupSettings(u), { ready: true });
       s.hiddenAreas = Object.keys(L.CATS).filter((c) => c !== 'personal' && !u.areas.has(c));
       const ids = Object.fromEntries(u.own.map((n) => [n, L.addArea(s, { name: n })]));
-      for (const { on, task: { own, ...t } } of u.rows) if (on) fresh.push({ ...t, cat: own ? ids[own] : t.cat });
-      for (const line of u.lines.split('\n').map((x) => x.trim().slice(0, 160)).filter(Boolean)) {
-        const { dateGiven, ...rest } = L.parseQuick(line, s);
-        fresh.push(L.newTask(rest));
-      }
-      state.tasks.push(...fresh);
+      const blocks = L.joinBlocks(u.blocks).map(({ cat, ...b }) => ({ ...b, cat: cat.startsWith('own:') ? ids[cat.slice(4)] || L.addArea(s, { name: cat.slice(4) }) : cat }));
+      const fresh = L.applyDay(state, blocks, today());
+      // The day they chose is the measure. BEVY only speaks up when more is added on top of it.
+      const most = Math.max(0, ...L.ALL_DAYS.map((d) => L.loadOf(L.occurrences({ ...state, tasks: state.tasks.filter((t) => t.repeat !== 'none') }, L.addDays(today(), 7 + d)))));
+      s.focusHours = Math.min(16, Math.max(s.focusHours, Math.ceil(most / 60) + 1));
       // Joining mid-day should not start with a list of failures.
       const c = L.clock(s);
-      L.occurrences({ ...state, tasks: fresh }, c.date).forEach((o) => { if (o.n === 1 && o.end <= c.min && o.task.repeat !== 'none') o.task.skip[c.date] = true; });
+      L.occurrences({ ...state, tasks: fresh }, c.date).forEach((o) => { if (o.n === 1 && !o.done && o.end !== null && o.end <= c.min && o.task.repeat !== 'none') o.task.skip[c.date] = true; });
       ui.setup = null;
-    }, u.again ? 'Your BEVY is updated.' : undefined);
+    }, u.again ? 'Your day is saved.' : undefined);
     if (location.hash && location.hash !== '#today') location.hash = 'today';
     scrollTo(0, 0);
     if (u.remind && !state.settings.notify) acts.notify().catch(console.error);
@@ -1205,7 +1248,6 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   if (e.target.form?.dataset.form === 'welcome') {
     readSetup();
-    if (e.target.name === 'who') { L.WHO[ui.setup.who].areas.forEach((a) => ui.setup.areas.add(a)); render(); }
   }
   if (e.target.form?.dataset.form === 'sort') readSort();
   if (e.target.form?.dataset.form === 'times') showTimes();
@@ -1217,6 +1259,7 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', async (e) => {
   if (e.target.name === 'repeat') syncTaskForm();
+  if (e.target.name === 'when') syncBlock();
   if (e.target.dataset.move) {
     ui.sort.items.find((x) => x.id === e.target.dataset.move).move = e.target.value;
     ui.sort.plan = L.planList(state, ui.sort.items); render();

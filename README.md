@@ -20,7 +20,7 @@ You bring the chaos. I turn it into a map.
 | 😵 *plans 14 hours of work* | "Let's move two of these to tomorrow." |
 | 😴 *sleeps 4 hours* | Go easy on you today |
 
-I also look after weekly goals, groceries, sleep, your cycle, and a **visual map of your whole life**. 🗺️
+I also look after weekly goals, sleep, your cycle, and a **visual map of your whole life**. 🗺️
 
 ### I can keep a secret 🤫
 

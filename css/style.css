@@ -287,6 +287,12 @@ dialog::backdrop { background: #06181599; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (max-width: 359px) { #nav a { font-size: .56rem; padding-left: 0; padding-right: 0; } }
 
+/* Build my own day */
+.kinds { grid-template-columns: minmax(0, 1fr); } .kinds b { font-weight: 650; } .kinds small { display: block; font-weight: 400; color: var(--soft); font-size: .92rem; }
+.ideas { display: grid; gap: 10px; justify-items: start; } .ideas .btn { display: flex; align-items: center; gap: 6px; } .ideas .btn .ico { width: 18px; height: 18px; } .lbl { font-weight: 600; font-size: .94rem; margin-bottom: 4px; } .fields [hidden] { display: none; }
+.d-day { list-style: none; padding: 0; display: grid; gap: 6px; } .d-day li { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 6px; } .d-day .row-time { color: var(--soft); font-size: .88rem; text-align: left; } .d-end { min-height: 40px; } .d-end > span:last-child { color: var(--soft); font-size: .94rem; }
+.d-main { display: grid; padding: 10px 14px; text-align: left; background: var(--panel); border: 1px solid var(--rule); border-left: 5px solid var(--c); border-radius: 10px; overflow-wrap: anywhere; } .d-main:hover { background: var(--well); } .d-main span { color: var(--soft); font-size: .92rem; } .d-main .tight { color: var(--danger); }
+.d-gap button { grid-column: 2; padding: 10px 14px; text-align: left; background: none; border: 1.5px dashed #84998f; border-radius: 10px; color: var(--soft); } .d-gap button:hover { background: var(--well); }
 /* Sort my list */
 .sort-open { display: flex; align-items: center; gap: 14px; width: 100%; margin: 0 0 14px; padding: 12px 16px; text-align: left; border: 2px solid var(--link); border-radius: 12px; background: var(--panel); } .sort-open:hover { background: var(--well); } .sort-open .ico { flex: none; width: 26px; height: 26px; color: var(--link); } .sort-open span { min-width: 0; overflow-wrap: anywhere; color: var(--soft); font-size: .94rem; } .sort-open strong { display: block; color: var(--ink); font-size: 1.06rem; }
 .sorting { max-width: 680px; margin: 0; } .sorting ul { list-style: none; padding: 0; } .waiting { display: grid; border: 0; padding: 0; margin: 0; min-width: 0; } .waiting legend { font-weight: 600; font-size: .94rem; padding: 0; } .waiting > div { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--rule); } .waiting .check { flex: 1; min-width: 0; overflow-wrap: anywhere; min-height: 44px; }

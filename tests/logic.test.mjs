@@ -11,7 +11,7 @@ const mk = (tasks = [], extra = {}) => ({ ...L.emptyState(), tasks: tasks.map(L.
 
 test('quick add: date, time, category', () => {
   const t = q('buy milk tomorrow 6pm');
-  assert.deepEqual([t.title, t.date, t.times, t.cat], ['Buy milk', '2026-12-26', ['18:00'], 'grocery']);
+  assert.deepEqual([t.title, t.date, t.times, t.cat], ['Buy milk', '2026-12-26', ['18:00'], 'home']);
   assert.deepEqual([q('meeting on monday at 11:30').date, q('meeting on monday at 11:30').times], ['2026-12-28', ['11:30']]);
   assert.equal(q('submit report 5 jan').date, '2027-01-05');
   assert.equal(q('exam march 5 9am').date, '2027-03-05');
@@ -184,7 +184,7 @@ test('visual map groups by area, folds repeats and goal sessions together', () =
   ], { goals: [{ id: 'g', title: 'DSA', cat: 'study', week: '2026-12-21', target: 2 }] });
   const m = L.lifeMap(s, [T, '2026-12-26']);
   assert.deepEqual(m.branches.map((b) => [b.cat, b.items.length, b.done, b.total, b.min]), [['study', 1, 1, 2, 120], ['health', 1, 1, 4, 20]]);
-  assert.deepEqual([m.done, m.total, m.empty.length], [2, 6, 8]);
+  assert.deepEqual([m.done, m.total, m.empty.length], [2, 6, 7]);
   assert.equal(L.lifeMap(mk(), [T]).branches.length, 0);
 });
 test('water times are the ones the user picks', () => {
@@ -223,7 +223,7 @@ test('people can add, rename and remove their own areas without limit', () => {
   const garden = L.addArea(st, { name: 'Garden', focus: true });
   assert.equal(L.addArea(st, { name: ' garden ' }), garden);
   for (let i = 0; i < 60; i++) L.addArea(st, { name: `Area ${i}` });
-  assert.equal(L.areasOf(st).length, 71);
+  assert.equal(L.areasOf(st).length, 70);
   const parse = (x) => L.parseQuick(x, st, new Date(2026, 11, 25, 9)).cat;
   assert.equal(parse('Water the garden 6pm'), garden);
   assert.equal(parse('Buy pots #garden'), garden);
@@ -426,4 +426,44 @@ test('happy messages change from day to day and work for areas people add', () =
 test('a newer version is noticed, anything else is not', () => {
   assert.equal(L.newerVersion('14', 'v1.0.15'), '1.0.15'); assert.equal(L.newerVersion('9', 'v1.0.14'), '1.0.14');
   for (const [b, t] of [['15', 'v1.0.15'], ['16', 'v1.0.15'], ['14', undefined], ['14', 'latest'], [undefined, 'v1.0.15'], ['0', 'v1.0.15']]) assert.equal(L.newerVersion(b, t), null);
+});
+
+test('someone can build any kind of day, and see its open time and overlaps', () => {
+  const B = (title, times, dur, days = L.ALL_DAYS) => ({ id: null, title, cat: 'personal', times, dur, days });
+  const owl = { ...S, wake: '14:00', bed: '02:00' };
+  const v = L.dayRows([B('Work', ['16:00'], 480), B('Call', ['23:30'], 60), B('Read', [], 30), B('Gym', ['14:30'], 30, [6])], owl, L.ALL_DAYS);
+  assert.deepEqual(v.rows.map((r) => (r.gap ? `open ${r.gap}` : r.block.title)), ['open 30', 'Gym', 'open 60', 'Work', 'Call', 'open 90']);
+  assert.deepEqual([v.rows[3].hit, v.rows[4].hit, v.rows[1].hit], ['Call', 'Work', null]); assert.deepEqual(v.loose.map((b) => b.title), ['Read']);
+  assert.deepEqual([v.filled, v.awake], [540, 720]);
+  assert.deepEqual(L.dayRows([B('Class', ['09:00'], 60, [1, 2, 3, 4, 5]), B('Fun', ['09:00'], 60, [6, 0])], S, [6, 0]).rows.filter((r) => r.block).map((r) => [r.block.title, r.hit]), [['Fun', null]]);
+});
+test('saving a rebuilt day keeps the history and starts changes today', () => {
+  const st = mk([{ title: 'Study', cat: 'study', date: '2026-12-01', repeat: 'daily', times: ['14:00'], dur: 60, done: { '2026-12-10#0': true, [`${T}#0`]: true } }, { title: 'Old', date: '2026-12-01', repeat: 'daily', times: ['10:00'], done: { '2026-12-10#0': true } }, { title: 'Walk', date: '2026-12-01', repeat: 'weekly', days: [1, 3], times: ['18:00'] }, { title: 'Once', date: T }]);
+  const blocks = L.dayBlocks(st, T); assert.deepEqual(blocks.map((b) => b.title), ['Study', 'Old', 'Walk']); assert.deepEqual(blocks[2].days, [1, 3]);
+  const before = L.occurrences(st, '2026-12-10').filter((o) => o.done).length;
+  const next = [{ ...blocks[0], times: ['20:00'], days: [1, 2, 3, 4, 5] }, { ...blocks[2], title: 'Long walk' }, { id: null, title: 'Sing', cat: 'personal', times: [], dur: 20, days: L.ALL_DAYS }];
+  assert.deepEqual(L.applyDay(st, next, T).map((t) => t.title), ['Study', 'Sing']);
+  assert.equal(L.occurrences(st, '2026-12-10').filter((o) => o.done).length, before);
+  assert.deepEqual(L.occurrences(st, T).map((o) => [o.task.title, o.time, o.done]), [['Study', '20:00', true], ['Once', null, false], ['Sing', null, false]]);
+  assert.deepEqual(L.dayBlocks(st, T).map((b) => b.title), ['Long walk', 'Study', 'Sing']);
+  assert.equal(L.applyDay(st, L.dayBlocks(st, T), T).length, 0); // saving without changes does nothing
+});
+test('ideas follow the areas someone picked', () => {
+  const xs = L.ideasFor(['food', 'study'], ['Garden'], [{ title: 'lunch' }], 'student').map((x) => x.title);
+  assert.deepEqual(xs.slice(0, 3), ['Garden', 'Classes', 'Study']); assert.ok(!xs.includes('Lunch') && !xs.includes('Work') && xs.includes('Rest'));
+});
+test('an old groceries list is kept as something to plan, and old tasks move to Household', () => {
+  const raw = { settings: {}, tasks: [{ title: 'Buy groceries', cat: 'grocery', date: T }], groceries: [{ id: 'a', name: 'Rice' }, { id: 'b', name: 'Milk', done: true }, { id: 'c', name: 'Tea' }] };
+  const n = L.normalize(raw); assert.deepEqual([n.tasks[0].cat, n.later, n.groceries], ['home', [{ id: 'buy0', title: 'Buy Rice, Tea', cat: 'home', dur: 30 }], undefined]);
+  assert.deepEqual(L.normalize(n).later, n.later);
+  const many = L.normalize({ settings: {}, tasks: [], groceries: Array.from({ length: 30 }, (_, i) => ({ name: `Item number ${i}` })) }).later;
+  assert.ok(many.length > 1 && many.every((x) => x.title.length <= 120)); assert.ok(many.map((x) => x.title).join().includes('Item number 29'));
+});
+
+test('weekdays and weekends stay separate while editing and join when they match', () => {
+  const b = (days, x = {}) => ({ id: null, title: 'Study', cat: 'study', times: ['16:00'], dur: 60, days, ...x }), wk = [1, 2, 3, 4, 5], we = [6, 0];
+  assert.deepEqual(L.joinBlocks([b(wk, { id: 'a' }), b(we)]), [b(L.ALL_DAYS, { id: 'a' })]);
+  assert.equal(L.joinBlocks([b(wk), b(we, { times: ['10:00'] })]).length, 2);
+  assert.deepEqual(L.dropDays([b(L.ALL_DAYS), b(we)], 0, we).map((x) => x.days), [wk, we]);
+  assert.deepEqual(L.dropDays([b(wk), b(we)], 1, we).map((x) => x.days), [wk]);
 });
