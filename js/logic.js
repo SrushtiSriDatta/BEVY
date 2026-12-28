@@ -114,10 +114,15 @@ export function occursOn(t, date) {
   return t.repeat === 'daily' || t.days.includes(dow(date));
 }
 
+/** Routines someone chose to pause while an important date is running, like college during exams. */
+const pausedIds = (state, date) => new Set((state.dates || []).filter((x) => x.pause?.length && nextDate(x, date)?.from <= date).flatMap((x) => x.pause));
+const doneThat = (t, date) => Object.keys(t.done).some((k) => k.startsWith(date)); // done anyway still counts
+const isDue = (state, t, date) => occursOn(t, date) && (t.repeat === 'none' || doneThat(t, date) || !pausedIds(state, date).has(t.id));
+
 export function occurrences(state, date) {
-  const out = [], focus = new Set(areasOf(state.settings).filter((a) => a.focus).map((a) => a.id));
+  const paused = pausedIds(state, date), out = [], focus = new Set(areasOf(state.settings).filter((a) => a.focus).map((a) => a.id));
   for (const t of state.tasks) {
-    if (!occursOn(t, date)) continue;
+    if (!occursOn(t, date) || (t.repeat !== 'none' && paused.has(t.id) && !doneThat(t, date))) continue;
     const slots = t.times.length ? t.times : [null];
     slots.forEach((orig, i) => {
       const key = `${date}#${i}`;
@@ -377,7 +382,7 @@ export function routineStats(state, t, today) {
   for (let k = 0; k < 400; k++) {
     const d = addDays(today, -k);
     if (d < t.date) break;
-    const due = occursOn(t, d);
+    const due = isDue(state, t, d);
     const ok = due && hit(d);
     if (k < 14) days.unshift({ date: d, due, ok });
     if (alive && due) { if (ok) streak++; else if (k > 0) alive = false; }
@@ -412,7 +417,7 @@ function recapOf(state, from, end, today) {
     let kept = 0, run = 0, best = 0;
     for (let d = t.date > from ? t.date : from; d <= to; d = addDays(d, 1)) {
       if (got[d] >= need) { kept++; run++; best = Math.max(best, run); }
-      else if (occursOn(t, d) && d !== today) run = 0;
+      else if (d !== today && isDue(state, t, d)) run = 0;
     }
     if (kept) routines.push({ title: t.title, cat: t.cat, kept, best });
   }
@@ -941,6 +946,20 @@ export function dateText(x) {
   if (x.inDays === 1) return 'Tomorrow';
   return x.total === 1 ? 'Today' : x.day === x.total ? 'Last day' : `Day ${x.day} of ${x.total}`;
 }
+/** Study time that runs from today until the last day, and ends by itself. `want` is {time, dur} or null. */
+export function planStudy(state, x, want, today) {
+  const old = state.tasks.find((t) => t.id === x.study), next = nextDate(x, today), title = `Study for ${x.title}`.slice(0, 120);
+  const times = want?.time ? [want.time] : [];
+  if (old && want && next && old.dur === want.dur && old.times.join() === times.join()) { old.until = next.to; old.title = title; return; }
+  const did = old && doneThat(old, today);
+  if (old) { removeTask(state, old.id, today); if (did) old.until = today; }
+  delete x.study;
+  const from = did ? addDays(today, 1) : today;
+  if (!want || !next || from > next.to) return;
+  const t = newTask({ title, cat: 'study', date: from, repeat: 'daily', times, dur: want.dur, until: next.to });
+  state.tasks.push(t); x.study = t.id;
+  state.settings.hiddenAreas = state.settings.hiddenAreas.filter((c) => c !== 'study');
+}
 export const dateMin = (settings) => dayShape(settings).bed - 120;
 /** A nudge two hours before bed on the evening before. */
 export const dateNews = (x) => ({ title: `${x.title}: ${x.total > 1 ? 'starts ' : ''}tomorrow`, body: x.kind === 'exam' ? 'Pack what you need and sleep well. You have got this.' : x.kind === 'birthday' ? 'Think of something nice tonight.' : 'Just so it does not surprise you.' });
@@ -1004,8 +1023,10 @@ export function applyDay(state, blocks, today) {
     old.delete(b.id);
     if (same(t.times, b.times) && t.dur === b.dur && same(daysOf(t), b.days)) { t.title = b.title; t.cat = b.cat; continue; }
     // A changed time starts fresh from today, so earlier days keep the shape they really had.
+    const was = t.id;
     const done = Object.fromEntries(Object.entries(t.done).filter(([k]) => k.startsWith(today) && +k.slice(11) < Math.max(1, b.times.length)));
     add(b, { done, star: t.star, note: t.note, remind: t.remind, goalId: b.aim || t.goalId, until: t.until });
+    for (const x of state.dates) { if (x.pause) x.pause = x.pause.map((id) => (id === was ? fresh.at(-1).id : id)); if (x.study === was) x.study = fresh.at(-1).id; }
     for (const k of Object.keys(t.done)) if (k.startsWith(today)) delete t.done[k];
     removeTask(state, t.id, today);
   }
@@ -1084,7 +1105,9 @@ export function buildIcs(state, now = new Date()) {
       const rule = t.repeat === 'daily' ? `RRULE:FREQ=DAILY${until}`
         : `RRULE:FREQ=WEEKLY${until};BYDAY=${t.days.map((d) => DAYS[(d + shift(time)) % 7]).join(',')}`;
       const moved = Object.entries(t.moved).filter(([k]) => k.endsWith(`#${i}`) && k.slice(0, 10) >= start && !t.skip[k.slice(0, 10)]);
-      const ex = [...Object.keys(t.skip).filter((d) => d >= start), ...moved.map(([k]) => k.slice(0, 10))];
+      const off = [];
+      for (const x of state.dates) if (x.pause?.includes(t.id)) { const n = nextDate(x, start); if (n) for (let d = n.from; d <= n.to; d = addDays(d, 1)) if (d >= start && occursOn(t, d)) off.push(d); }
+      const ex = [...new Set([...Object.keys(t.skip).filter((d) => d >= start), ...off])].concat(moved.map(([k]) => k.slice(0, 10)));
       event(`${t.id}-${i}`, t, start, time, [rule, ...ex.map((d) => `EXDATE:${dt(d, time)}`)]); count++;
       moved.forEach(([k, v]) => { event(`${t.id}-${i}-${k.slice(0, 10)}`, t, k.slice(0, 10), v); count++; });
     });
@@ -1150,7 +1173,7 @@ export function normalize(raw) {
     later: [...buy.map((title, i) => ({ id: `buy${i}`, title, cat: 'home', dur: 30 })), ...list(raw.later).filter((x) => x.title)].map((x) => ({ id: idOk(x.id), title: str(x.title, 120), cat: catOk(x.cat), dur: num(x.dur, 1, 720, 30) })),
     goals: list(raw.goals).filter((g) => isD(g.week) && g.title).map((g) => ({ id: idOk(g.id), title: str(g.title, 120), cat: catOk(g.cat), week: g.week, target: num(g.target, 1, 50, 1) })),
     aims: list(raw.aims).filter((a) => isD(a.start) && a.title).map((a) => ({ id: idOk(a.id), title: str(a.title, 120), cat: catOk(a.cat), start: a.start, target: num(a.target, 1, 400, 12), reached: isD(a.reached) ? a.reached : null })),
-    dates: list(raw.dates).filter((x) => isD(x.from) && x.title).map((x) => ({ id: idOk(x.id), title: str(x.title, 80), kind: Object.hasOwn(DATE_KINDS, x.kind) ? x.kind : 'due', from: x.from, to: isD(x.to) && x.to >= x.from && diffDays(x.from, x.to) < 366 ? x.to : x.from, yearly: !!x.yearly })),
+    dates: list(raw.dates).filter((x) => isD(x.from) && x.title).map((x) => ({ id: idOk(x.id), title: str(x.title, 80), kind: Object.hasOwn(DATE_KINDS, x.kind) ? x.kind : 'due', from: x.from, to: isD(x.to) && x.to >= x.from && diffDays(x.from, x.to) < 366 ? x.to : x.from, yearly: !!x.yearly, ...(Array.isArray(x.pause) && x.pause.length ? { pause: x.pause.map(idOk) } : {}), ...(x.study ? { study: idOk(x.study) } : {}) })),
     sleep: Object.fromEntries(Object.entries(obj(raw.sleep)).filter(([k, v]) => isD(k) && v && isT(v.bed) && isT(v.wake)).map(([k, v]) => [k, { bed: v.bed, wake: v.wake, q: num(v.q, 1, 3, 2) }])),
     screen: Object.fromEntries(Object.entries(obj(raw.screen)).filter(([k, v]) => isD(k) && Number.isFinite(v)).map(([k, v]) => [k, num(v, 0, 1440, 0)])),
     periods: [...new Set((Array.isArray(raw.periods) ? raw.periods : []).filter(isD))].sort(),

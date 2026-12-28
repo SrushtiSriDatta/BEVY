@@ -229,7 +229,8 @@ function updateCard() {
 /* ---------- important dates ---------- */
 const dateTint = (x) => `style="--c:var(--${L.DATE_KINDS[x.kind][1]})"`;
 const dateSpan = (x) => (x.total === 1 ? `${L.DAY_NAMES[L.dow(x.from)]}, ${L.fmtDate(x.from)}` : `${L.fmtDate(x.from)} to ${L.fmtDate(x.to)}, ${x.total} days`);
-const dateRow = (x, when = L.dateText(x)) => `<li ${dateTint(x)}><button type="button" class="date-row" data-act="date-edit" data-id="${x.id}"><i></i><span><strong>${esc(x.title)}</strong>${dateSpan(x)}</span><b>${when}</b></button></li>`;
+const pausedText = (x) => { const names = [...new Set((x.pause || []).map(findTask).filter(Boolean).map((t) => t.title))]; return names.length ? `<em>${x.inDays <= 0 ? 'Paused' : 'Will pause'}: ${esc(names.join(', '))}</em>` : ''; };
+const dateRow = (x, when = L.dateText(x)) => `<li ${dateTint(x)}><button type="button" class="date-row" data-act="date-edit" data-id="${x.id}"><i></i><span><strong>${esc(x.title)}</strong>${dateSpan(x)}${pausedText(x)}</span><b>${when}</b></button></li>`;
 /** What is close enough to matter today. The calendar has the rest. */
 function soonHtml(t) {
   const near = L.comingDates(state, t, 30); if (!near.length) return '';
@@ -237,13 +238,24 @@ function soonHtml(t) {
 }
 function dateDialog(x, day) {
   const isNew = !x, d = x || { id: '', title: '', kind: 'exam', from: day, to: '', yearly: false };
+  const study = findTask(d.study), t = today(), routines = state.tasks.filter((r) => r.repeat !== 'none' && (!r.until || r.until >= t) && r.id !== d.study);
   openDialog(isNew ? 'Add an important date' : 'Change this date', `<form data-form="date" data-id="${d.id}" class="fields">
     <fieldset class="seg"><legend>What is it?</legend>${Object.entries(L.DATE_KINDS).map(([k, [n]]) => `<label><input type="radio" name="kind" value="${k}"${k === d.kind ? ' checked' : ''}><span>${n}</span></label>`).join('')}</fieldset>
     <label>Name <input name="title" maxlength="80" value="${esc(d.title)}" placeholder="Semester exams" required></label>
     <div class="pair"><label>From <input type="date" name="from" value="${d.from}" required></label><label>To <input type="date" name="to" value="${d.to === d.from ? '' : d.to}"></label></div>
     <p class="hint">Only one day? Leave “To” empty.</p>
     <label class="check"><input type="checkbox" name="yearly"${d.yearly ? ' checked' : ''}> Every year</label>
+    <div class="study-on"><label class="check"><input type="checkbox" name="study"${study ? ' checked' : ''}> Give me study time every day, from today until it is over</label>
+      <div class="pair"><label>Start at <input type="time" name="time" value="${study?.times[0] || ''}"></label><label>Minutes each day <input type="number" name="dur" min="5" max="720" value="${study?.dur || 60}" required></label></div></div>
+    ${routines.length ? `<details class="pause"${d.pause?.length ? ' open' : ''}><summary>Pause parts of my routine on these days</summary><p class="hint">They come back by themselves afterwards.</p>${routines.map((r) => `<label class="check"><input type="checkbox" name="pause" value="${r.id}"${d.pause?.includes(r.id) ? ' checked' : ''}> ${esc(r.title)}</label>`).join('')}</details>` : ''}
     <div class="btns"><button class="btn primary">${isNew ? 'Add to calendar' : 'Save'}</button>${isNew ? '' : `<button type="button" class="btn danger" data-act="date-del" data-id="${d.id}">Delete</button>`}</div></form>`);
+  syncDate();
+}
+/** Study time only makes sense for exams and deadlines. */
+function syncDate() {
+  const f = $('form[data-form=date]', dlg); if (!f) return;
+  const fits = ['exam', 'due'].includes(f.elements.kind.value);
+  $('.study-on', f).hidden = !fits; $('.study-on .pair', f).hidden = !f.elements.study.checked; f.elements.dur.disabled = !fits || !f.elements.study.checked;
 }
 /** Bigger goals that run for 30 days and grow with every tick. */
 function aimsHtml(t) {
@@ -1095,7 +1107,7 @@ const acts = {
   },
   'date-new'() { dateDialog(null, ui.calDay || today()); },
   'date-edit'(d) { const x = state.dates.find((y) => y.id === d.id); if (x) dateDialog(x); },
-  'date-del'(d) { commit(() => { state.dates = state.dates.filter((x) => x.id !== d.id); }, 'Date removed.'); dlg.close(); },
+  'date-del'(d) { commit(() => { const x = state.dates.find((y) => y.id === d.id); if (x?.study) L.planStudy(state, x, null, today()); state.dates = state.dates.filter((y) => y !== x); }, 'Date removed.'); dlg.close(); },
   'cal-day'(d) { ui.calDay = d.date; ui.calMonth = d.date.slice(0, 7); render(); },
   'cal-move'(d) { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = L.iso(new Date(y, m - 1 + +d.n, 1, 12)).slice(0, 7); render(); },
   'cal-today'() { ui.calDay = today(); ui.calMonth = ui.calDay.slice(0, 7); render(); },
@@ -1318,7 +1330,10 @@ const forms = {
     if (L.diffDays(from, to) > 365) { toast('That is longer than a year. Please check the dates.'); return; }
     if (!fd.has('yearly') && to < today()) { toast('Those days are already over. Please check the dates.'); return; }
     const x = { id: f.dataset.id || L.uid(), title, kind: fd.get('kind'), from, to, yearly: fd.has('yearly') }, i = state.dates.findIndex((y) => y.id === x.id), n = L.nextDate(x, today());
-    commit(() => { if (i < 0) state.dates.push(x); else state.dates[i] = x; if (ui.view === 'calendar') { ui.calMonth = L.monthOf(n.inDays < 0 ? today() : n.from); ui.calDay = n.inDays < 0 ? today() : n.from; } }, `${title}: ${L.dateText(n).replace(/^[TLD]/, (c) => c.toLowerCase())}.`);
+    const pause = fd.getAll('pause'); if (pause.length) x.pause = pause;
+    if (state.dates[i]?.study) x.study = state.dates[i].study;
+    const want = fd.has('study') && ['exam', 'due'].includes(x.kind) ? { time: fd.get('time'), dur: +fd.get('dur') } : null;
+    commit(() => { if (want || x.study) L.planStudy(state, x, want, today()); if (i < 0) state.dates.push(x); else state.dates[i] = x; if (ui.view === 'calendar') { ui.calMonth = L.monthOf(n.inDays < 0 ? today() : n.from); ui.calDay = n.inDays < 0 ? today() : n.from; } }, `${title}: ${L.dateText(n).replace(/^[TLD]/, (c) => c.toLowerCase())}.`);
     dlg.close();
   },
   'todo-add'(f, fd) {
@@ -1442,6 +1457,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', async (e) => {
   if (e.target.name === 'repeat') syncTaskForm();
   if (e.target.name === 'when') syncBlock();
+  if (e.target.form?.dataset.form === 'date') syncDate();
   if (e.target.form?.dataset.form === 'share') shareNow?.();
   if (['d-wake', 'd-bed'].includes(e.target.id)) { readSetup(); render(); }
   if (e.target.dataset.move) {

@@ -1,6 +1,6 @@
 // Network first, so updates show up at once; the saved copy is used when offline.
 const PREFIX = 'bevy-';
-const CACHE = PREFIX + 'v10';
+const CACHE = PREFIX + 'v11';
 const FILES = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/logic.js', 'js/life.js', 'manifest.webmanifest', 'icons/bevy-wordmark.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(

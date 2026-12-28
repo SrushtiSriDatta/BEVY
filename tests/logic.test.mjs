@@ -462,3 +462,23 @@ test('important dates count down, run over several days and come back every year
   assert.deepEqual(L.normalize(st).dates, st.dates); assert.deepEqual(L.normalize({ settings: {}, tasks: [], dates: [{ title: 'x', from: '2027-01-05', to: '2020-01-01', kind: 'constructor' }, { title: 'y' }] }).dates.map((x) => [x.to, x.kind]), [['2027-01-05', 'due']]);
   const ics = L.buildIcs(st, new Date(2026, 11, 28, 9)).text; assert.match(ics, /DTSTART;VALUE=DATE:20270105\r\nDTEND;VALUE=DATE:20270116/); assert.match(ics, /RRULE:FREQ=YEARLY/);
 });
+
+test('exams pause only what was chosen, keep streaks, and give study time that ends by itself', () => {
+  const st = mk([{ title: 'College', date: '2026-12-01', repeat: 'daily', times: ['09:00'], dur: 300 }, { title: 'Gym', date: '2026-12-01', repeat: 'daily', times: ['18:00'], dur: 45 }, { title: 'Dentist', date: '2027-01-06', times: ['10:00'] }]);
+  const [col, gym] = st.tasks, ex = { id: 'e', title: 'Exams', kind: 'exam', from: '2027-01-05', to: '2027-01-07', yearly: false, pause: [col.id] }; st.dates.push(ex);
+  const on = (d) => L.occurrences(st, d).map((o) => o.task.title);
+  assert.deepEqual([on('2027-01-04'), on('2027-01-06'), on('2027-01-08')], [['College', 'Gym'], ['Dentist', 'Gym'], ['College', 'Gym']]);
+  for (const d of ['2027-01-03', '2027-01-04', '2027-01-08']) col.done[`${d}#0`] = true;
+  assert.equal(L.routineStats(st, col, '2027-01-08').streak, 3); assert.equal(L.monthRecap(st, '2027-01', '2027-01-08').routine.best, 3);
+  col.done['2027-01-06#0'] = true; assert.ok(on('2027-01-06').includes('College')); delete col.done['2027-01-06#0']; // went anyway
+  assert.equal((L.buildIcs(st, new Date(2026, 11, 28, 9)).text.replace(/\r\n /g, '').match(/EXDATE/g) || []).length, 3);
+  const T0 = '2026-12-28'; L.planStudy(st, ex, { time: '16:00', dur: 90 }, T0);
+  assert.ok(on(T0).includes('Study for Exams') && on('2027-01-07').includes('Study for Exams') && !on('2027-01-08').includes('Study for Exams'));
+  const id = ex.study; ex.to = '2027-01-09'; L.planStudy(st, ex, { time: '16:00', dur: 90 }, T0); assert.equal(ex.study, id); assert.ok(on('2027-01-09').includes('Study for Exams'));
+  st.tasks.find((t) => t.id === id).done[`${T0}#0`] = true; L.planStudy(st, ex, { time: '', dur: 30 }, T0);
+  assert.notEqual(ex.study, id); assert.equal(on(T0).filter((x) => x === 'Study for Exams').length, 1); assert.equal(on('2026-12-29').filter((x) => x === 'Study for Exams').length, 1);
+  const bl = L.dayBlocks(st, T0).map((b) => (b.id === col.id ? { ...b, times: ['10:00'] } : b)); L.applyDay(st, bl, T0);
+  assert.ok(!on('2027-01-06').includes('College') && on('2027-01-04').includes('College')); // still paused after its time changed
+  assert.deepEqual(L.normalize(st).dates, st.dates);
+  L.planStudy(st, ex, null, T0); assert.ok(!ex.study && !on('2026-12-29').includes('Study for Exams') && gym);
+});
