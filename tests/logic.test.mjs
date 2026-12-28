@@ -438,3 +438,13 @@ test('weekdays and weekends stay separate while editing and join when they match
   assert.deepEqual(L.dropDays([b(L.ALL_DAYS), b(we)], 0, we).map((x) => x.days), [wk, we]);
   assert.deepEqual(L.dropDays([b(wk), b(we)], 1, we).map((x) => x.days), [wk]);
 });
+
+test('a to-do can be ticked, put back, or given a day, and counts once done', () => {
+  const st = mk([], { later: [{ id: 'a', title: 'Passport', cat: 'personal', dur: 30 }, { id: 'b', title: 'Shelf', cat: 'home', dur: 45 }] });
+  const t = L.tickTodo(st, 'a', T); assert.deepEqual([st.later.length, L.doneOn(st, T).n, L.doneTodos(L.normalize(st), T).length, L.weekRecap(st, L.mondayOf(T), T).tasks], [1, 1, 1, 1]);
+  assert.equal(L.doneTodos(st, L.addDays(T, 7)).length, 0);
+  assert.deepEqual([L.doneOn(st, T).min, L.weekRecap(st, L.mondayOf(T), T).min], [0, 0]); // no time is claimed that nobody gave
+  L.untickTodo(st, t.id); assert.deepEqual([st.tasks.length, st.later.map((x) => x.title)], [0, ['Shelf', 'Passport']]);
+  L.planTodo(st, 'b', L.addDays(T, 1), '18:00'); assert.deepEqual([st.later.length, st.tasks[0].date, st.tasks[0].times, st.tasks[0].dur, st.tasks[0].todo], [1, L.addDays(T, 1), ['18:00'], 45, undefined]);
+  assert.equal(L.tickTodo(st, 'gone', T), null);
+});

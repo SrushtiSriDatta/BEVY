@@ -54,6 +54,7 @@ const PATHS = {
   wellbeing: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
   settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
   recap: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
+  todo: '<path d="M4 6.5l1.8 1.8L9 5M4 16.5l1.8 1.8L9 15M13 7h7M13 17h7"/>',
   sort: '<path d="M4 6h16M4 12h10M4 18h5"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21.5h4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
@@ -557,6 +558,19 @@ const views = {
 
   sort() { return sortHtml(); },
 
+  todo() {
+    const t = today(), open = state.later, done = L.doneTodos(state, t);
+    return `<header class="head"><div><p>Things to do, no day needed</p><h1>To-do</h1></div>${open.length ? `<p class="count"><strong>${open.length}</strong> to do</p>` : ''}</header>
+      <div class="todo"><form class="quick-add" data-form="todo-add" autocomplete="off"><label for="td">Write it down so you can stop thinking about it</label>
+        <div><input id="td" name="q" maxlength="160" placeholder="Renew my passport" enterkeyhint="done"><button class="btn primary">Add</button></div></form>
+      ${open.length ? `<ul class="todos">${open.map((x) => `<li class="cat-${x.cat}"><button type="button" class="tick" data-act="todo-tick" data-id="${x.id}" aria-pressed="false" aria-label="${esc(x.title)}, done">${icon('check')}</button>
+        <button type="button" class="row-main" data-act="todo-edit" data-id="${x.id}"><span class="row-title">${esc(x.title)}</span><span class="row-meta">${area(x.cat)}</span></button>
+        <button type="button" class="btn small" data-act="todo-today" data-id="${x.id}" aria-label="Do ${esc(x.title)} today">Do today</button></li>`).join('')}</ul>`
+        : `<div class="blank"><h2>${done.length ? 'All done. Nothing is waiting.' : 'Your list is empty'}</h2><p>Add anything on your mind. When you are ready, tick it off or give it a day.</p></div>`}
+      ${open.length > 1 ? `<button type="button" class="sort-open" data-act="sort-open">${icon('sort')}<span><strong>Sort my list</strong>Not sure where to start? See what comes first.</span></button>` : ''}
+      ${done.length ? `<section><h2>Done this week</h2><ul class="todos did">${done.map((x) => `<li class="cat-${x.cat}"><button type="button" class="tick" data-act="todo-untick" data-id="${x.id}" aria-pressed="true" aria-label="${esc(x.title)}, put back on the list">${icon('check')}</button><span class="row-main"><span class="row-title">${esc(x.title)}</span><span class="row-meta">${L.relDay(x.date, t)}</span></span></li>`).join('')}</ul></section>` : ''}</div>`;
+  },
+
   map() {
     const t = today(), week = ui.mapSpan === 'week', mon = L.mondayOf(t);
     const m = L.lifeMap(state, week ? Array.from({ length: 7 }, (_, i) => L.addDays(mon, i)) : [t]);
@@ -777,7 +791,7 @@ function cycleHtml(t) {
 }
 
 /* ---------- render ---------- */
-const NAV = [['today', 'Today'], ['map', 'Map'], ['calendar', 'Calendar'], ['goals', 'Goals'], ['wellbeing', 'Wellbeing'], ['recap', 'Review'], ['settings', 'Settings']];
+const NAV = [['today', 'Today'], ['todo', 'To-do'], ['map', 'Map'], ['calendar', 'Calendar'], ['goals', 'Goals'], ['wellbeing', 'Wellbeing'], ['recap', 'Review'], ['settings', 'Settings']];
 const wideMq = matchMedia('(min-width: 1021px)');
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function render() {
@@ -958,6 +972,16 @@ const acts = {
   },
   'sleep-usual'() { const s = state.settings; commit(() => { state.sleep[today()] = { bed: s.bed, wake: s.wake, q: 2 }; }, 'Sleep logged.'); },
   'update-later'() { localStorage.setItem(UPDATE_KEY, JSON.stringify({ ...updateNote(), quiet: Date.now() + 2 * 864e5 })); render(); toast('Okay. You can also update from Settings.'); },
+  'todo-tick'(d) { const x = state.later.find((y) => y.id === d.id); if (x) commit(() => L.tickTodo(state, d.id, today()), `“${x.title}” is done. Well done.`); },
+  'todo-untick'(d) { commit(() => L.untickTodo(state, d.id), 'Back on your list.'); },
+  'todo-today'(d) { commit(() => L.planTodo(state, d.id, today()), 'Added to today.'); },
+  'todo-del'(d) { commit(() => { state.later = state.later.filter((x) => x.id !== d.id); }, 'Deleted.'); dlg.close(); },
+  'todo-edit'(d) {
+    const x = state.later.find((y) => y.id === d.id); if (!x) return;
+    openDialog('Change this', `<form data-form="todo" data-id="${x.id}" class="fields"><label>What needs doing? <input name="title" maxlength="120" value="${esc(x.title)}" required></label>${catField(x.cat)}
+      <div class="pair"><label>Day, if you know it <input type="date" name="date" min="${today()}"></label><label>Time <input type="time" name="time"></label></div><p class="hint">Give it a day and it moves to your calendar.</p>
+      <div class="btns"><button class="btn primary">Save</button><button type="button" class="btn danger" data-act="todo-del" data-id="${x.id}">Delete</button></div></form>`);
+  },
   'sort-open'() { ui.sort ||= newSort(); location.hash = 'sort'; },
   'sort-back'() { readSort(); goSort(ui.sort.step - 1); },
   'sort-del'(d) { readSort(); ui.sort.items = ui.sort.items.filter((x) => x.id !== d.id); if (ui.sort.items.length) render(); else goSort(1); },
@@ -1263,6 +1287,20 @@ const forms = {
     if (old?.aim !== undefined) b.aim = old.aim;
     if (old) u.blocks[+f.dataset.n] = b; else u.blocks.push(b);
     if (f.dataset.unsure) u.unsure = u.unsure.filter((_, i) => i !== +f.dataset.unsure);
+    dlg.close();
+  },
+  'todo-add'(f, fd) {
+    const text = fd.get('q').trim(); if (!text) { f.elements.q.focus(); return; }
+    const p = L.parseQuick(text, state.settings); // a day or time in the words means it belongs in the calendar
+    if (p.dateGiven || p.times.length || p.repeat !== 'none') commit(() => { const x = p; delete x.dateGiven; if (x.repeat === 'none') x.days = []; state.tasks.push(L.newTask(x)); }, `“${p.title}” has a day, so it is in your calendar.`);
+    else commit(() => state.later.push({ id: L.uid(), title: p.title, cat: p.cat, dur: p.dur }));
+    $('#td').value = ''; $('#td').focus();
+  },
+  todo(f, fd) {
+    const x = state.later.find((y) => y.id === f.dataset.id), title = fd.get('title').trim(); if (!x || !title) return;
+    if (fd.get('cat') === '+new' && !fd.get('newArea').trim()) { toast('Give the new area a name.'); return; }
+    const time = fd.get('time'), date = fd.get('date') || (time ? today() : '');
+    commit(() => { x.title = title; x.cat = pickCat(fd); if (date) L.planTodo(state, x.id, date, time); }, date ? `Moved to ${L.relDay(date, today()).replace(/^To/, 'to')}${time ? `, ${L.fmtTime(time)}` : ''}.` : 'Saved.');
     dlg.close();
   },
   aim(f, fd) {

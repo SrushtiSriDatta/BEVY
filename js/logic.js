@@ -403,7 +403,7 @@ function recapOf(state, from, end, today) {
   for (const t of state.tasks) {
     const dates = Object.keys(t.done).map((k) => k.slice(0, 10)).filter(within);
     if (!dates.length) continue;
-    if (t.dur <= QUICK_MIN) habits += dates.length; else { tasks += dates.length; min += dates.length * t.dur; areas[t.cat] = (areas[t.cat] || 0) + dates.length * t.dur; }
+    if (t.dur <= QUICK_MIN) habits += dates.length; else { tasks += dates.length; if (t.todo) { /* nobody said how long it took */ } else { min += dates.length * t.dur; areas[t.cat] = (areas[t.cat] || 0) + dates.length * t.dur; } }
     for (const d of dates) perDay[d] = (perDay[d] || 0) + 1;
     if (t.repeat === 'none') continue;
     // The same rule as the streaks: a day counts once 60% of its times are ticked
@@ -920,13 +920,33 @@ export function dayRows(blocks, settings, days) {
   if (bed - at >= 15) rows.push({ gap: bed - at, start: at, end: bed });
   return { rows, loose: mine.filter((b) => b.times.length !== 1), filled, awake: bed - wake };
 }
+/* ---------- to-do ----------
+   Things with no day yet live in state.later. Ticked, one becomes a finished task of that day, so it counts everywhere. */
+export function tickTodo(state, id, today) {
+  const x = state.later.find((y) => y.id === id); if (!x) return null;
+  state.later = state.later.filter((y) => y !== x);
+  const t = newTask({ title: x.title, cat: x.cat, dur: x.dur, date: today, todo: true, done: { [`${today}#0`]: true } });
+  state.tasks.push(t); return t;
+}
+export function untickTodo(state, id) {
+  const t = state.tasks.find((y) => y.id === id && y.todo); if (!t) return;
+  state.tasks = state.tasks.filter((y) => y !== t);
+  state.later.push({ id: uid(), title: t.title, cat: t.cat, dur: t.dur });
+}
+/** Give a to-do a day, and a time if there is one. */
+export function planTodo(state, id, date, time) {
+  const x = state.later.find((y) => y.id === id); if (!x) return;
+  state.later = state.later.filter((y) => y !== x);
+  state.tasks.push(newTask({ title: x.title, cat: x.cat, dur: x.dur, date, times: time ? [time] : [] }));
+}
+export const doneTodos = (state, today) => state.tasks.filter((t) => t.todo && t.done[`${t.date}#0`] && t.date > addDays(today, -7)).reverse();
 /** What was ticked on one day: each thing once, with how often, and the planned minutes behind it. */
 export function doneOn(state, date) {
   const items = new Map(); let n = 0, min = 0;
   for (const o of occurrences(state, date)) {
     if (!o.done) continue;
     const x = items.get(o.task) || { title: o.task.title, cat: o.task.cat, n: 0 };
-    x.n++; n++; items.set(o.task, x); if (o.task.dur > QUICK_MIN) min += o.task.dur;
+    x.n++; n++; items.set(o.task, x); if (o.task.dur > QUICK_MIN && !o.task.todo) min += o.task.dur;
   }
   return { items: [...items.values()], n, min };
 }
@@ -1087,7 +1107,7 @@ export function normalize(raw) {
         id: idOk(t.id), title: str(t.title, 120), cat: catOk(t.cat), date: t.date,
         times: (Array.isArray(t.times) ? t.times : []).filter(isT).slice(0, 24), dur: num(t.dur, 1, 720, 30),
         repeat: t.repeat === 'daily' || (t.repeat === 'weekly' && days.length) ? t.repeat : 'none', days,
-        until: isD(t.until) ? t.until : null, goalId: t.goalId ? idOk(t.goalId) : null, star: !!t.star, remind: t.remind !== false, note: str(t.note, 1000),
+        until: isD(t.until) ? t.until : null, goalId: t.goalId ? idOk(t.goalId) : null, star: !!t.star, ...(t.todo ? { todo: true } : {}), remind: t.remind !== false, note: str(t.note, 1000),
         done: keep(t.done, occKey, Boolean), skip: keep(t.skip, isD, Boolean), moved: keep(t.moved, occKey, isT),
       };
     }),
