@@ -514,7 +514,7 @@ function improvedHtml(t) {
   const row = (i) => `<li class="${i.better ? 'up' : ''}"><span>${label[i.id]}</span><strong>${val(i, i.now)}</strong><small>was ${val(i, i.was)}</small></li>`;
   const up = x.items.filter((i) => i.better), rest = x.items.filter((i) => !i.better);
   return `<section class="r-up"><h2>${up.length ? `What got better since ${prev}` : `Compared with ${prev}`}</h2>
-    ${up.length ? `<ul>${up.map(row).join('')}</ul>` : `<p>${prev} was a stronger month. Pick one of these to work on next.</p>`}${rest.length ? `${up.length ? '<h3>Room to grow</h3>' : ''}<ul>${rest.map(row).join('')}</ul>` : ''}
+    ${up.length ? `<ul>${up.map(row).join('')}</ul>` : `<p>${rest.every((i) => i.better === null) ? `You kept the same pace as ${prev}. Steady counts too.` : `${prev} was a stronger month. Pick one of these to work on next.`}</p>`}${rest.length ? `${up.length ? `<h3>${rest.every((i) => i.better === null) ? 'About the same' : 'Room to grow'}</h3>` : ''}<ul>${rest.map(row).join('')}</ul>` : ''}
     ${x.partial ? `<p class="hint">To be fair, this compares the first ${x.days} days of both months.</p>` : ''}</section>`;
 }
 /** A card on Today while a finished month is still fresh. */
