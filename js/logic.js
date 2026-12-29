@@ -107,6 +107,8 @@ export const newTask = (x) => ({
   until: null, goalId: null, star: false, remind: true, note: '', done: {}, skip: {}, moved: {}, ...x,
 });
 
+/** On the way to work or back home. It has a time in the day, and nobody has to tick it off. */
+export const isTrip = (t) => t.trip === 'to' || t.trip === 'home';
 export function occursOn(t, date) {
   if (!t.date) return false;
   if (t.repeat === 'none') return t.date === date;
@@ -131,7 +133,7 @@ export function occurrences(state, date) {
       out.push({
         task: t, id: t.id, key, date, i, n: slots.length, time, start,
         end: start === null ? null : start + t.dur, done: !!t.done[key], quick: t.dur <= QUICK_MIN,
-        load: focus.has(t.cat) && t.dur > QUICK_MIN,
+        load: focus.has(t.cat) && t.dur > QUICK_MIN && !isTrip(t), trip: isTrip(t),
       });
     });
   }
@@ -352,6 +354,7 @@ export function setTimes(t, times, today) {
   }
   t.times = times; t.done = done; t.moved = {};
 }
+export const remindText = (o) => (o.trip ? `Time to go. You are ${o.task.trip === 'home' ? 'home' : 'there'} by ${fmtTime(o.end)}.` : o.quick ? `It is ${fmtTime(o.start)}.` : `${fmtTime(o.start)} to ${fmtTime(o.end)}`);
 /** The next reminders to hand to the phone, soonest first. Phones cap how many alarms an app may hold. */
 export function upcoming(state, now = new Date(), days = 14, max = 300) {
   const start = clock(state.settings, now), out = [];
@@ -361,7 +364,7 @@ export function upcoming(state, now = new Date(), days = 14, max = 300) {
       if (o.start === null || o.done || !o.task.remind) continue;
       const at = fromIso(date); at.setHours(0, o.start, 0, 0);
       if (at <= now) continue;
-      out.push({ id: o.id, key: o.key, at, title: o.task.title, body: o.quick ? `It is ${fmtTime(o.start)}.` : `${fmtTime(o.start)} to ${fmtTime(o.end)}` });
+      out.push({ id: o.id, key: o.key, at, title: o.task.title, body: remindText(o), ...(o.trip ? { trip: true } : {}) });
     }
   }
   return out.sort((a, b) => a.at - b.at).slice(0, max);
@@ -403,10 +406,18 @@ export const recapDue = (today) => (today === monthEnd(monthOf(today)) ? monthOf
 function recapOf(state, from, end, today) {
   const to = end < today ? end : today;
   const within = (d) => d >= from && d <= to;
-  const perDay = {}, areas = {}, routines = [];
+  const perDay = {}, areas = {}, routines = [], plan = new Map(); let travel = 0;
+  const need1 = (t, n, k) => { const id = t.title.toLowerCase(), x = plan.get(id) || { id: t.id, title: t.title, cat: t.cat, small: t.dur <= QUICK_MIN, due: 0, done: 0 }; x.due += n; x.done += k; if (n) x.id = t.id; plan.set(id, x); };
   let tasks = 0, habits = 0, min = 0;
   for (const t of state.tasks) {
     const dates = Object.keys(t.done).map((k) => k.slice(0, 10)).filter(within);
+    // What was planned, next to what happened. Today only counts what is already ticked: the day is not over.
+    if (t.repeat !== 'none' && t.date <= to) {
+      const n = Math.max(1, t.times.length); let due = 0;
+      for (let d = t.date > from ? t.date : from; d <= to; d = addDays(d, 1)) if (d !== today && isDue(state, t, d)) due++;
+      if (isTrip(t)) { travel += due * t.dur; continue; }
+      const now = dates.filter((d) => d === today).length; if (due || dates.length) need1(t, due * n + now, dates.length);
+    } else if (!t.todo && within(t.date) && (dates.length || t.date < today)) need1(t, Math.max(dates.length, 1), dates.length);
     if (!dates.length) continue;
     if (t.dur <= QUICK_MIN) habits += dates.length; else { tasks += dates.length; if (t.todo) { /* nobody said how long it took */ } else { min += dates.length * t.dur; areas[t.cat] = (areas[t.cat] || 0) + dates.length * t.dur; } }
     for (const d of dates) perDay[d] = (perDay[d] || 0) + 1;
@@ -425,7 +436,7 @@ function recapOf(state, from, end, today) {
   const active = days.filter((d) => d.n), avg = (xs) => (xs.length >= 3 ? xs.reduce((a, x) => a + x, 0) / xs.length : null); // two nights are not an average
   const goals = state.goals.filter((g) => within(g.week));
   return {
-    over: end <= today, tasks, habits, min, days, active: active.length, soFar: diffDays(from, to) + 1,
+    plan: [...plan.values()].map((x) => ({ ...x, due: Math.max(x.due, x.done) })), travel, over: end <= today, tasks, habits, min, days, active: active.length, soFar: diffDays(from, to) + 1,
     areas: Object.entries(areas).map(([cat, m]) => ({ cat, min: m })).sort((a, b) => b.min - a.min),
     routine: routines.sort((a, b) => b.kept - a.kept || b.best - a.best)[0] || null,
     best: active.reduce((a, d) => (!a || d.n > a.n ? d : a), null),
@@ -461,18 +472,19 @@ export function improvement(state, month, today) {
 }
 /** Where the 24 hours of a day went, in planned minutes. Tasks whose time passed undone count as open time. */
 export function dayHours(state, date, now = new Date()) {
-  const c = clock(state.settings, now), night = state.sleep[date], done = {}; let left = 0;
+  const c = clock(state.settings, now), night = state.sleep[date], done = {}; let left = 0, way = 0;
   for (const o of occurrences(state, date)) {
+    if (o.trip) { way += o.task.dur; continue; }
     if (o.done) done[o.task.cat] = (done[o.task.cat] || 0) + o.task.dur;
     else if (date > c.date || (date === c.date && (o.start === null || o.end > c.min))) left += o.task.dur;
   }
   const sleep = night ? sleepMinutes(night) : sleepTarget(state.settings), areas = Object.entries(done).map(([cat, min]) => ({ cat, min })).sort((a, b) => b.min - a.min);
   const doneMin = areas.reduce((a, x) => a + x.min, 0);
-  return { sleep, logged: !!night, areas, doneMin, left, open: Math.max(0, 1440 - sleep - doneMin - left) };
+  return { sleep, logged: !!night, areas, doneMin, left, way, open: Math.max(0, 1440 - sleep - doneMin - left - way) };
 }
 /** A warm line for the end of the day, made from what was really done. Never scolds. */
 export function cheer(state, date) {
-  const occs = occurrences(state, date), done = occs.filter((o) => o.done), n = done.length, turn = fromIso(date).getDate();
+  const occs = occurrences(state, date).filter((o) => !o.trip), done = occs.filter((o) => o.done), n = done.length, turn = fromIso(date).getDate();
   const pick = (xs) => xs[turn % xs.length];
   if (!n) return { n, title: 'Tomorrow is a fresh start', body: 'Some days do not go to plan, and that is okay. Rest well. One small thing tomorrow is enough.' };
   const names = [...new Set((done.some((o) => !o.quick) ? done.filter((o) => !o.quick) : done).map((o) => o.task.title))];
@@ -497,13 +509,13 @@ const WINS = {
 };
 /** Has everything on this day been done? Small habits do not hold it back once the real tasks are finished. */
 export function dayDone(state, date) {
-  const occs = occurrences(state, date), real = occs.filter((o) => !o.quick), need = real.length ? real : occs;
+  const occs = occurrences(state, date).filter((o) => !o.trip), real = occs.filter((o) => !o.quick), need = real.length ? real : occs;
   return need.length > 0 && need.every((o) => o.done);
 }
 /** The message for finishing the last task. `last` is {date, title, cat}. */
 export function winText(state, last) {
   const xs = WINS[last.cat] || WINS.personal, day = diffDays('2026-01-01', last.date), [title, line] = xs[((day % xs.length) + xs.length) % xs.length];
-  const occs = occurrences(state, last.date), n = occs.filter((o) => o.done).length, name = state.settings.name ? `, ${state.settings.name}` : '';
+  const occs = occurrences(state, last.date).filter((o) => !o.trip), n = occs.filter((o) => o.done).length, name = state.settings.name ? `, ${state.settings.name}` : '';
   return { title, body: `You finished “${last.title}”${n > 1 ? `, your last task today. ${n === occs.length ? `All ${n} done` : `That makes ${n} done`}, congrats${name}!` : `. Congrats${name}, that is your whole list!`} ${line}` };
 }
 /** Call after ticking `task`. Returns the message once a day, when nothing is left. */
@@ -566,6 +578,7 @@ export function lifeMap(state, dates) {
   const all = areasOf(state.settings), areas = Object.fromEntries(all.map((a) => [a.id, new Map()]));
   for (const date of dates) {
     for (const o of occurrences(state, date)) {
+      if (o.trip) continue;
       const goal = o.task.goalId && state.goals.find((g) => g.id === o.task.goalId);
       const cat = goal ? goal.cat : o.task.cat;
       const k = goal ? `g:${goal.id}` : `t:${o.id}`;
@@ -670,9 +683,9 @@ export function dayStatus(state, now = new Date()) {
   const timed = occs.filter((o) => o.start !== null && !o.done);
   const current = timed.filter((o) => o.start <= min && min < o.end).at(-1) || null;
   const next = timed.find((o) => o.start > min) || null;
-  const missed = timed.filter((o) => o.end <= min && !o.quick);
+  const missed = timed.filter((o) => o.end <= min && !o.quick && !o.trip);
   const anytime = occs.filter((o) => o.start === null && !o.done);
-  return { date, min, occs, current, next, missed, anytime, done: occs.filter((o) => o.done).length };
+  return { date, min, occs, current, next, missed, anytime, done: occs.filter((o) => o.done).length, total: occs.filter((o) => !o.trip).length };
 }
 
 /** What the mentor has to say, most useful first. Each item: {id, tone, text, actions:[{label,act,...}]} */
@@ -774,8 +787,8 @@ export function mentor(state, now = new Date()) {
   }
 
   if (evening) {
-    if (!state.reviews[date]) msgs.unshift({ id: 'review', tone: 'calm', text: `You finished ${st.done} of ${occs.length} today. Take one minute to close the day, then rest.`, actions: [{ label: 'Review my day', act: 'open-review' }] });
-  } else if (occs.length && st.done === occs.length) {
+    if (!state.reviews[date]) msgs.unshift({ id: 'review', tone: 'calm', text: `You finished ${st.done} of ${st.total} today. Take one minute to close the day, then rest.`, actions: [{ label: 'Review my day', act: 'open-review' }] });
+  } else if (st.total && st.done === st.total) {
     msgs.unshift({ id: 'alldone', tone: 'good', text: 'Everything on today’s map is done. Rest is part of the plan too.', actions: [] });
   } else if (!occs.length) {
     msgs.unshift({ id: 'empty', tone: 'calm', text: 'Nothing is planned today. Pick the one thing you would be glad to have finished by tonight and add it above.', actions: [] });
@@ -909,7 +922,7 @@ export const ROUTINES = { same: 'The same every day', split: 'Weekends are diffe
 export const ALL_DAYS = [1, 2, 3, 4, 5, 6, 0];
 const routinesNow = (state, today) => state.tasks.filter((t) => t.repeat !== 'none' && (!t.until || t.until >= today));
 const daysOf = (t) => (t.repeat === 'daily' ? [...ALL_DAYS] : ALL_DAYS.filter((d) => t.days.includes(d)));
-export const toBlock = (t) => ({ id: t.id, title: t.title, cat: t.cat, times: [...t.times], dur: t.dur, days: daysOf(t) });
+export const toBlock = (t) => ({ id: t.id, title: t.title, cat: t.cat, times: [...t.times], dur: t.dur, days: daysOf(t), ...(t.trip ? { trip: t.trip } : {}) });
 export const dayBlocks = (state, today) => routinesNow(state, today).map(toBlock);
 /** One day view from wake up to bedtime: blocks in order, with the open time between them and what overlaps. */
 export function dayRows(blocks, settings, days) {
@@ -1015,13 +1028,13 @@ export const dropDays = (blocks, i, days) => blocks.flatMap((b, j) => { const le
 /** Save the day someone built. What they did before stays in their history. Returns the new tasks. */
 export function applyDay(state, blocks, today) {
   const fresh = [], same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const add = (b, x = {}) => { const t = newTask({ title: b.title, cat: b.cat, dur: b.dur, times: b.times, date: today, repeat: b.days.length === 7 ? 'daily' : 'weekly', days: b.days.length === 7 ? [] : b.days, goalId: b.aim || null, ...x }); fresh.push(t); return t; };
+  const add = (b, x = {}) => { const t = newTask({ title: b.title, cat: b.cat, dur: b.dur, times: b.times, date: today, repeat: b.days.length === 7 ? 'daily' : 'weekly', days: b.days.length === 7 ? [] : b.days, goalId: b.aim || null, ...(b.trip ? { trip: b.trip } : {}), ...x }); fresh.push(t); return t; };
   const old = new Map(routinesNow(state, today).map((t) => [t.id, t]));
   for (const b of blocks) {
     const t = old.get(b.id);
     if (!t) { add(b); continue; }
     old.delete(b.id);
-    if (same(t.times, b.times) && t.dur === b.dur && same(daysOf(t), b.days)) { t.title = b.title; t.cat = b.cat; continue; }
+    if (same(t.times, b.times) && t.dur === b.dur && same(daysOf(t), b.days)) { t.title = b.title; t.cat = b.cat; if (b.trip) t.trip = b.trip; continue; }
     // A changed time starts fresh from today, so earlier days keep the shape they really had.
     const was = t.id;
     const done = Object.fromEntries(Object.entries(t.done).filter(([k]) => k.startsWith(today) && +k.slice(11) < Math.max(1, b.times.length)));
@@ -1121,7 +1134,7 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, cheer: true, win: null, routine: '' };
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, cheer: true, howSeen: false, win: null, routine: '' };
 export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, story: { day: '', off: '', month: '' }, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], aims: [], dates: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
@@ -1156,7 +1169,7 @@ export function normalize(raw) {
       theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
       story: { day: str(obj(s.story).day, 3000), off: str(obj(s.story).off, 3000), month: str(obj(s.story).month, 3000) },
       routine: Object.hasOwn(ROUTINES, s.routine) ? s.routine : '',
-      cheer: s.cheer !== false, win: isD(obj(s.win).date) && s.win.title ? { date: s.win.date, title: str(s.win.title, 120), cat: catOk(s.win.cat) } : null,
+      howSeen: !!s.howSeen, cheer: s.cheer !== false, win: isD(obj(s.win).date) && s.win.title ? { date: s.win.date, title: str(s.win.title, 120), cat: catOk(s.win.cat) } : null,
       recapSeen: /^\d{4}-(0[1-9]|1[0-2])$/.test(s.recapSeen) ? s.recapSeen : null,
       areas, hiddenAreas: Object.keys(CATS).filter((c) => c !== 'personal' && Array.isArray(s.hiddenAreas) && s.hiddenAreas.includes(c)),
     },
@@ -1166,7 +1179,7 @@ export function normalize(raw) {
         id: idOk(t.id), title: str(t.title, 120), cat: catOk(t.cat), date: t.date,
         times: (Array.isArray(t.times) ? t.times : []).filter(isT).slice(0, 24), dur: num(t.dur, 1, 720, 30),
         repeat: t.repeat === 'daily' || (t.repeat === 'weekly' && days.length) ? t.repeat : 'none', days,
-        until: isD(t.until) ? t.until : null, goalId: t.goalId ? idOk(t.goalId) : null, star: !!t.star, ...(t.todo ? { todo: true } : {}), remind: t.remind !== false, note: str(t.note, 1000),
+        until: isD(t.until) ? t.until : null, goalId: t.goalId ? idOk(t.goalId) : null, star: !!t.star, ...(t.todo ? { todo: true } : {}), ...(['to', 'home', 'none'].includes(t.trip) ? { trip: t.trip } : {}), remind: t.remind !== false, note: str(t.note, 1000),
         done: keep(t.done, occKey, Boolean), skip: keep(t.skip, isD, Boolean), moved: keep(t.moved, occKey, isT),
       };
     }),

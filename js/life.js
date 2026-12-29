@@ -1,6 +1,6 @@
 /* Turns a life told in plain words into a day. Plain rules, on this device: nothing written here is sent anywhere.
    It keeps the person's own words, marks every time it had to guess, and hands back what it was not sure about. */
-import { ALL_DAYS, addDays, dayMin, guessCat, occurrences, toMin, toTime, DAY_NAMES } from './logic.js';
+import { ALL_DAYS, addDays, dayMin, dayShape, guessCat, isTrip, occurrences, toMin, toTime, DAY_NAMES } from './logic.js';
 
 const WEEK = [1, 2, 3, 4, 5], END = [6, 0];
 const NUM = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
@@ -11,6 +11,7 @@ const T = `(?:(${PART})\\s+(?:at\\s+|around\\s+|by\\s+)?)?(\\d{1,2})(?:[:.](\\d{
 
 /** What things usually are: [words, minutes, likely start, area]. Only used where the person gave no time. */
 const ACTS = [
+  [/^(drop|pick)\b/i, 30, null, 'personal'],
   [/\b(college|university|uni|school|class(es)?|lectures?|campus)\b/i, 360, 540, 'study'],
   [/\b(office|shift|part[- ]?time|duty|my job|(?<!house|home|project )work(ing)?$|^work)\b/i, 480, 540, 'work'],
   [/\b(travel|commut\w*|bus|train|metro)\b/i, 45, null, 'personal'],
@@ -30,14 +31,65 @@ const ACTS = [
 ];
 const act = (s) => ACTS.find(([re]) => re.test(s));
 const AWAY = /\b(college|university|uni|school|class(es)?|office|work|shift|job|duty)\b/i;
-const VERBS = /^(learn|study|practi[cs]e|improve|master|cover|complete|finish|revise|build|make|create|write|read|watch|play|do|go|get|take|spend|call|meet|visit|buy|bring|clean|cook|wash|help|start|work|apply|prepare|solve|save|lose|gain|run|walk|exercise|sleep|eat|edit|record|post|join|crack|pass|become|attend|give|upskill|up-skill|travel|pray|rest|relax|drink|stop|quit|launch|publish|grow)\b/i;
+const VERBS = /^(learn|study|practi[cs]e|improve|master|cover|complete|finish|revise|build|make|create|write|read|watch|play|do|go|get|take|spend|call|meet|visit|buy|bring|clean|cook|wash|help|start|work|apply|prepare|solve|save|lose|gain|run|walk|exercise|sleep|eat|edit|record|post|join|crack|pass|become|attend|give|upskill|up-skill|travel|pray|rest|relax|drink|stop|quit|launch|publish|grow|keep|stay|be)\b/i;
 const LISTED = /^(learn|study|practi[cs]e|improve|master|cover|complete|finish|revise|read|watch|play|spend|call|meet|visit|help|buy|bring)\b|\btime with\b/i;
 const LEARN = /^(learn|study|practi[cs]e|improve|master|cover|complete|finish|revise)\b/i;
+
+/* ---------- travel ----------
+   "Leave to work at 7:30, work 9 to 6, home at 7" is one job with a way there and a way back, not three things to do. */
+const PLACE = '(work|office|college|university|uni|school|class(?:es)?|campus|shift|job|duty)', HOUSE = '(?:home|house|hostel|room|flat|pg|dorm)';
+const SAY = "(?:(?:i|i'll|i'm|we|to|then|have to|need to|usually|will|must|should|by|my|finally|again|directly|also)\\s+)*", THE = '(?:the\\s+|my\\s+)?', RIDE = '(bus|train|metro|cab|car|bike|auto|scooter|van|tram|shuttle)';
+const say = (s) => new RegExp(`^${SAY}(?:${s})$`, 'i');
+const OUT = say(`(?:leave|leaving|left|head|heading|set off|depart|move|get out|go out)(?:\\s+out)?(?:\\s+(?:from\\s+)?${THE}${HOUSE})?\\s+(?:for|to|towards)\\s+${THE}${PLACE}|(?:start|starting|leave|leaving|left|set off|get out|go out)(?:\\s+(?:from|of))?\\s+${THE}${HOUSE}(?:\\s+(?:for|to)\\s+${THE}${PLACE})?|start(?:ing)?\\s+for\\s+${THE}${PLACE}`);
+const OFF = say(`(?:leave|leaving|left|finish|finishing|get off|get out of|get out from|start from|done with|log off|log out)(?:\\s+from)?\\s+${THE}${PLACE}|${THE}${PLACE}\\s+(?:gets over|is over|ends|finishes|is done|gets done)`);
+const ARRIVE = say(`(?:reach|reaching|arrive|arriving|get to|be at|be in)(?:\\s+(?:at|in|to))?\\s+${THE}${PLACE}`);
+const HOME = say(`(?:am\\s+|be\\s+|get\\s+|come\\s+|coming\\s+|reach\\s+|return\\s+|go\\s+)?back(?:\\s+(?:to|at|in))?(?:\\s+${THE}${HOUSE})?|(?:reach|reaching|come|coming|get|getting|return|returning|arrive|go|going|be)(?:\\s+back)?(?:\\s+(?:to|at))?\\s+${THE}${HOUSE}(?:\\s+from\\s+.*)?|${THE}${HOUSE}`);
+const TAKE = say(`(?:(?:take|catch|board|get on|get)\\s+)?(?:the\\s+|a\\s+|my\\s+)?(?:college\\s+|office\\s+|company\\s+|school\\s+)?${RIDE}`), LEAVE = say('leave|leaving|start');
+const ERRAND = new RegExp(`^${SAY}(?:leave|leaving|go out of)\\s+(?:from\\s+)?${THE}${HOUSE}\\s+to\\s+(?!${THE}${PLACE}$)(.+)$`, 'i');
+const FAR = new RegExp(`\\b(?:travel\\w*|commut\\w*|drive|journey|ride|away)\\b|\\btakes?\\b.*\\b(?:reach|there|${PLACE})\\b|\\bto (?:reach|get to)\\b.*\\b${PLACE}\\b`, 'i');
+const placeName = (p) => (/office|work|shift|job|duty/i.test(p) ? 'Work' : p[0].toUpperCase() + p.slice(1).toLowerCase());
+const HOMEWARD = 'Travel home', toward = (title) => (/^(work|office|college|university|uni|school|class(es)?|campus)$/i.test(title) ? `Travel to ${title.toLowerCase()}` : `Travel to ${title.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}`).slice(0, 120);
+const homeward = (title) => (/^travel by /i.test(title) ? title.replace(/^travel/i, HOMEWARD) : HOMEWARD);
+export const TRIP_MAX = 240;
+/** Ties leaving, arriving and coming home to the place between them. */
+function settleTrips(r, home) {
+  const meet = (a, b) => !a || !b || a.some((d) => b.includes(d)), away = (e) => r.items.filter((x) => x.away && !x.trip && meet(x.days, e.days));
+  const near = (a, b) => { const m = (((b - a) % 1440) + 1440) % 1440; return m < 5 ? 1440 : m; }; // minutes from a to b, also past midnight
+  const trip = (way, x, start, dur, guess, days = x.days) => r.items.push({ title: way === 'to' ? toward(x.title) : HOMEWARD, start, dur, long: true, days, hint: null, said: false, area: 'personal', trip: true, way, guess, away: false });
+  const legs = r.legs.filter((e, i, xs) => xs.findIndex((o) => o.kind === e.kind && o.at === e.at && String(o.days) === String(e.days)) === i);
+  for (const e of legs.filter((x) => x.kind === 'out')) {
+    let x = away(e).filter((y) => y.start !== null && near(e.at, y.start) <= TRIP_MAX).sort((a, b) => near(e.at, a.start) - near(e.at, b.start))[0], guess = false;
+    if (!x) {
+      x = away(e).find((y) => y.start === null);
+      if (!x && !e.place) { if (!away(e).length) r.unsure.push('Leave home'); continue; }
+      if (!x) { if (away(e).some((y) => y.start !== null && near(y.start, e.at) <= y.dur)) continue; x = { title: placeName(e.place), dur: act(e.place)?.[1] || 480, long: false, days: e.days, hint: null, said: false, area: act(e.place)?.[3] || 'work', trip: false, away: true }; r.items.push(x); }
+      x.start = e.at + 45; x.guess = guess = true;
+    }
+    e.min = near(e.at, x.start); trip('to', x, e.at, e.min, guess);
+  }
+  for (const e of legs.filter((x) => x.kind === 'off')) { const x = away(e).filter((y) => y.start !== null && near(y.start, e.at) <= 720).at(-1); if (x) { x.dur = near(x.start, e.at); x.long = true; } }
+  for (const e of legs.filter((x) => x.kind === 'home')) {
+    const x = away(e).filter((y) => y.start !== null && near(y.start, e.at) <= 960).sort((a, b) => near(a.start, e.at) - near(b.start, e.at))[0]; if (!x) continue;
+    const out = r.items.find((y) => y.way === 'to' && meet(y.days, x.days)), told = r.items.find((y) => y.trip && !y.way && y.long && meet(y.days, x.days)), known = out?.dur || told?.dur || 0;
+    if (!x.long && near(x.start, e.at) <= 840) { x.dur = Math.min(720, Math.max(15, near(x.start, e.at) - known)); x.long = true; if (known) trip('home', x, x.start + x.dur, known, !!out?.guess); continue; }
+    const end = x.start + x.dur; if (r.items.some((y) => !y.trip && y !== x && y.start !== null && meet(y.days, x.days) && near(end, y.start) < near(end, e.at))) continue; // somewhere else on the way
+    if (near(end, e.at) <= TRIP_MAX) trip('home', x, end, near(end, e.at), false);
+  }
+  // Said one way only: the other way most likely takes as long.
+  if (r.items.some((x) => x.trip && !x.way)) return;
+  for (const t of r.items.filter((x) => x.way && !x.guess)) {
+    if (r.items.some((x) => x.way && x !== t && x.way !== t.way && meet(x.days, t.days))) continue;
+    const xs = away(t).filter((x) => x.start !== null).sort((a, b) => a.start - b.start); if (!xs.length) continue;
+    if (t.way === 'to') { const x = xs.at(-1); trip('home', x, x.start + x.dur, t.dur, true, t.days); } else if (xs[0].start - t.dur > (r.wake ?? 270)) trip('to', xs[0], xs[0].start - t.dur, t.dur, true, t.days);
+  }
+}
 
 function tokens(text) {
   const list = [], put = (x) => ` ⟦${list.push(x) - 1}⟧ `;
   let s = ` ${text} `.replace(/\s*\n\s*/g, ' ; ').replace(/[’‘]/g, "'").replace(/\b([ap])\.\s?m\.(?=\s+[A-Z]|\s*$)/g, '$1m.').replace(/\b(?:things?|stuff|chores|activities|(?:house ?hold |house )?works?)\s+(?:is\s+|are\s+)?like\s+/gi, ', ').replace(/[–—]/g, '-').replace(/\s*\betc\b\.?|\b(and so on|and something like that|something like that|or something|or whatever|whatever|vagaira|you know|वगैरह)\b|वगैरह/gi, ' ');
   const n = (w) => String(NUM.indexOf(w.toLowerCase()));
+  s = s.replace(new RegExp(`\\b(${NW})[\\s-]+(thirty|fifteen|forty[\\s-]?five)\\b`, 'gi'), (m, w, x) => `${n(w)}:${/^t/i.test(x) ? 30 : /^fi/i.test(x) ? 15 : 45}`)
+    .replace(/\b((?:wake|woke|get|got)(?:\s+up)?|sleep|up)\s+(?=\d{1,2}(?:[:.]\d\d)?\s*(?:[ap]\.?m\b|[,.;]|$))/gi, '$1 at ');
   s = s.replace(new RegExp(`\\b(at|from|till|until|around|by)\\s+(${NW})\\b`, 'gi'), (m, a, w) => `${a} ${n(w)}`)
     .replace(new RegExp(`\\b(${NW})(?=\\s*(?:[ap]\\.?\\s?m\\b|hours?\\b|hrs?\\b|minutes?\\b|times?\\b|to (?:${NW}|\\d)|o'clock))`, 'gi'), (m, w) => n(w))
     .replace(new RegExp(`(\\d\\s*(?:[ap]\\.?\\s?m\\.?)?\\s+(?:to|till|until)\\s+)(${NW})\\b`, 'gi'), (m, a, w) => a + n(w));
@@ -75,7 +127,8 @@ function tokens(text) {
 /** Sentences, then the separate things inside each. */
 function clauses(text) {
   const { s, list } = tokens(text), out = [];
-  const flat = s.replace(/\b(?:go(?:ing)?|travel(?:l?ing)?|commut\w*|come|coming)\s+(?:from|by|in|on|through|via)\s+(?:the\s+|a\s+)?(bus|train|metro|cab|car|bike|auto)\b(?:\s*(?:,|or|and|\/)+\s*(?:bus|train|metro|cab|car|bike|auto)\b)*/gi, (m, v) => `, travel by ${v.toLowerCase()} ,`);
+  const flat = s.replace(/\b(?:go(?:ing)?|travel(?:l?ing)?|commut\w*|come|coming)\s+(?:from|by|in|on|through|via)\s+(?:the\s+|a\s+)?(bus|train|metro|cab|car|bike|auto)\b(?:\s*(?:,|or|and|\/)+\s*(?:bus|train|metro|cab|car|bike|auto)\b)*/gi, (m, v) => `, travel by ${v.toLowerCase()} ,`)
+    .replace(/⟧\s+(?=(?:work|college|class(?:es)?|office|school)\s+⟦)/gi, '⟧ , ');
   flat.split(/[;!?\n]+|\.(?=\s)/).forEach((sent) => {
     let carry = [], first = true;
     sent.split(/,|\s(?:and then|and|then|also|plus|&|but|so|after that)(?=\s)|\s(?=(?:i|he|she|we|i'm|i'll)\s)|\s(?=(?:after|before|when|once)\s)/i).forEach((c) => {
@@ -92,7 +145,7 @@ function clauses(text) {
   return out;
 }
 
-const FILL = /^(?:and|then|also|so|but|like|well|okay|ok|um+|uh+|yeah|he|she|they|we|i|i'll|i'm|my|his|her|the|a|an|some|again|usually|normally|mostly|generally|sometimes|always|maybe|first|next|later|finally|have|has|had|having|need|needs|needed|want|wants|got|gotta|must|should|will|would|can|try|trying|love|loves|to|be|able|go|goes|going|for|do|does|doing|attend|start|begin|continue|with|in|on|at|from|by|of|this|month|year|week)\s+/i;
+const FILL = /^(?:it takes(?: me)?|and|then|also|so|but|like|well|okay|ok|um+|uh+|yeah|he|she|they|we|i|i'll|i'm|my|his|her|the|a|an|some|again|usually|normally|mostly|generally|sometimes|always|maybe|first|next|later|finally|have|has|had|having|need|needs|needed|want|wants|got|gotta|must|should|will|would|can|try|trying|love|loves|to|be|able|go|goes|going|for|do|does|doing|attend|start|begin|continue|with|in|on|at|from|by|of|this|month|year|week)\s+/i;
 export function tidy(words) {
   let s = words.replace(/\b(?:in the|at|every|during the|this)\s+(?:early\s+)?(morning|afternoon|evening|night)s?\b/gi, ' ').replace(/\b(this|the|next|coming)\s+(month|year|week)\b/gi, ' ').replace(/^\s*(?:early\s+)?(morning|afternoon|evening|night)s?\s+(?=\S)(?!(?:shift|walk|run|duty|class|prayer|routine|yoga|gym)\b)/i, '').replace(/\bmyself\b/gi, '').replace(/\s+(?:a|per|every)\s+(?:week|day)\s*$/i, '').replace(/\s+/g, ' ').trim();
   for (let p = ''; p !== s && FILL.test(`${s} `);) { p = s; const nx = s.replace(FILL, ''); if (!nx || nx === s) break; s = nx; }
@@ -111,12 +164,12 @@ function moment(t, after) {
 
 /** One text about a kind of day. Returns the things in it, in the order they were told. */
 function readDay(text, home) {
-  const r = { items: [], wake: null, bed: null, unsure: [], drop: [], changing: /\b(no (fixed|set) (time|routine|schedule)|(keeps?|always) chang\w*|different every ?day|every ?day is different|it depends|whenever i|not fixed)\b/i.test(text), same: /\b(same|no difference|nothing (changes|different))\b/i.test(text) };
+  const r = { items: [], legs: [], wake: null, bed: null, unsure: [], drop: [], changing: /\b(no (fixed|set) (time|routine|schedule)|(keeps?|always) chang\w*|different every ?day|every ?day is different|it depends|whenever i|not fixed)\b/i.test(text), same: /\b(same|no difference|nothing (changes|different))\b/i.test(text) };
   const CHANGING = /\b(chang\w*|no (fixed|set)|different every|depends|whenever)\b/i;
   let ctx = null, at = null, prev = null;
   const cs = clauses(text);
   for (const c of cs) { // waking and sleeping first, because every other time depends on them
-    if (/\b(wake|woke|waking|get up|getting up|got up|rise)\b/i.test(c.words) && c.tok.from && r.wake === null) { r.wake = moment({ ...c.tok.from, ap: c.tok.from.ap || (c.tok.from.h === 12 ? 'p' : 'a') }, 0) % 1440; c.used = true; }
+    if (/\b(wake|woke|waking|get up|getting up|got up|rise)\b|^(?:i'm |i am |am )?up$/i.test(c.words) && c.tok.from && r.wake === null) { r.wake = moment({ ...c.tok.from, ap: c.tok.from.ap || (c.tok.from.h === 12 ? 'p' : 'a') }, 0) % 1440; c.used = true; }
     else if (/\b(sleep|asleep|bed)\b/i.test(c.words) && c.tok.from && r.bed === null && !/\b(nap|wake)\b/i.test(c.words)) {
       const f = c.tok.from; r.bed = moment({ ...f, ap: f.ap || (f.h >= 7 && f.h < 12 ? 'p' : 'a') }, 0) % 1440;
       if (c.tok.to) r.wake ??= moment(c.tok.to, r.bed + 60) % 1440;
@@ -134,10 +187,31 @@ function readDay(text, home) {
     const no = w.match(/\b(?:no|without|except|don't have|do not have|not)\s+(?:any\s+|to\s+)?(.+)/i);
     if (no) { const x = tidy(no[1]); if (x) r.drop.push(x.toLowerCase()); continue; }
     if (/\b(don't|never|can't|cannot|won't)\b/i.test(w)) { r.unsure.push(tidy(w)); continue; }
+    const errand = w.match(ERRAND); if (errand) c.words = errand.at(-1);
+    if (/^(?:drive|walk|ride|bus|train|metro|cab|auto|bike)\s+(?:back|home|back home)$/i.test(tidy(w)) && !k.from) continue; // the way home is worked out below
+    const leg = (kind, place) => { const m = moment(k.from, at); r.legs.push({ kind, at: m, days, place }); if (m - at < 720) at = m; return m; };
+    if (k.from && !k.to) {
+      const been = r.items.some((x) => x.away && String(x.days) === String(days)), out = w.match(OUT), there = w.match(ARRIVE), off = w.match(OFF);
+      if (out) { leg('out', out.slice(1).find(Boolean)); continue; }
+      if (off) { leg('off'); continue; }
+      if (LEAVE.test(w)) { leg(been ? 'off' : 'out'); continue; }
+      if (TAKE.test(w) && !k.dur) { leg(been ? 'off' : 'out'); continue; }
+      if (there) {
+        const m = leg('there'), title = placeName(there[1]), x = r.items.find((y) => y.away && y.start === null && String(y.days) === String(days));
+        if (x) { x.start = m; prev = x; } else { prev = { title, start: m, dur: act(there[1])?.[1] || 480, long: false, days, hint: null, said: false, area: act(there[1])?.[3] || 'work', trip: false, away: true, there: true }; r.items.push(prev); }
+        continue;
+      }
+      if (HOME.test(w)) { const last = prev; if (last && !last.away && last.start !== null && !last.long) { const m = moment(k.from, at); if (m > last.start && m - last.start <= 720) last.dur = m - last.start; } leg('home'); continue; }
+    }
+    if (k.dur && !k.from && !k.to && FAR.test(w) && !/\b(cook|learn|study)\w*\b/i.test(w)) {
+      const by = w.match(new RegExp(`\\b${RIDE}\\b`, 'i')); prev = { title: by ? `Travel by ${by[1].toLowerCase()}` : 'Travel', start: null, dur: k.dur, long: true, days, hint: null, said: false, area: 'personal', trip: true, away: false };
+      if (!r.items.some((x) => x.trip && String(x.days) === String(days))) r.items.push(prev); continue;
+    }
     if (/^(?:after|before|when|once|while|because|since|if)\b|\b(com(e|es|ing)|get(ting)?|got|reach\w*|return\w*)\s+(back|home|from|to home)\b/i.test(w)) {
       if (k.from) { // "home by 5" also says when the thing before it ended
         const m = moment(k.from, at);
-        if (prev && prev.start !== null && !prev.long && m > prev.start && m - prev.start <= 720) prev.dur = m - prev.start;
+        if (HOME.test(w.replace(/^(?:after|when|once)\s+/i, ''))) r.legs.push({ kind: 'home', at: m, days });
+        else if (prev && prev.start !== null && !prev.long && m > prev.start && m - prev.start <= 720) prev.dur = m - prev.start;
         at = m;
       }
       const rest = w.replace(/^(?:after|before|when|once|while)\s+(?:(?:coming|getting|returning|reaching)\s+)?(?:back\s+)?(?:home\s+)?(?:from\s+)?(?:the\s+|my\s+|a\s+)?(?:college|university|school|class(?:es)?|office|work|home|lunch|dinner|breakfast|gym|shift|job|that|this)\b\s*/i, '');
@@ -146,10 +220,15 @@ function readDay(text, home) {
     }
     if (/\b(student|professional|years old|my name|i'm an?|i am|he's|she's|is an?|are an?|feel\w*|tired|stress\w*|busy|hard|manage)\b/i.test(c.words) && !k.from && !k.dur) { continue; }
     let title = tidy(c.words); if (!title || /^(home|back|house|day|routine|time|same|same as.*|the same.*|normal|regular|stuff|things?|work like|that|this|it|up|everything|do|go|have|need|like|want|be|to)$/i.test(title)) continue;
+    title = title.replace(/\s+(?:is|are|starts?|begins?|timings?(?: is| are)?|hours? (?:is|are))$/i, '');
     title = title.replace(/^(wash|cook|clean)$/i, (m) => ({ wash: 'Washing', cook: 'Cooking', clean: 'Cleaning' })[m.toLowerCase()]);
     const a = act(title), bare = !k.from && !k.to && !k.dur;
     if (prev && bare && !VERBS.test(title) && words(title) <= 3 && LISTED.test(prev.title) && String(days) === String(prev.days) && (!a || a[3] === 'skill' || /time with/i.test(prev.title)) && prev.title.length + title.length < 100) { prev.title += `, ${title.replace(/^[A-Z](?=[a-z]+( |$))/, (x) => (LEARN.test(prev.title) ? x : x.toLowerCase()))}`; continue; }
     if (words(title) > 9 && bare) { r.unsure.push(title); continue; }
+    if (prev?.there && AWAY.test(title) && (k.to || k.dur)) { // "reach office at 9:15, work till 6:30"
+      if (k.from) prev.start = moment(k.from, prev.start);
+      prev.title = title; prev.dur = k.to ? Math.min(720, moment(k.to, prev.start + 5) - prev.start) : k.dur; prev.long = true; delete prev.there; at = prev.start + prev.dur; continue;
+    }
     const again = r.items.find((x) => x.title.toLowerCase() === title.toLowerCase() && String(x.days) === String(days));
     let start = null, dur = k.dur || a?.[1] || 45, long = !!k.dur;
     if (k.from) {
@@ -163,9 +242,10 @@ function readDay(text, home) {
       at = start + dur;
     } else if (k.to) { const e = moment(k.to, at + 15); start = at === 270 ? null : at; if (start !== null) { dur = Math.min(720, e - start); long = true; at = e; } }
     if (again) { if (again.start === null && start !== null) Object.assign(again, { start, dur, long }); prev = again; continue; }
-    prev = { title, start, dur, long, days, hint: partOf(w) ?? a?.[2] ?? null, said: partOf(w) !== null, area: a?.[3] || null, trip: /^travel\b|\bcommut/i.test(title), away: AWAY.test(title) };
+    prev = { title, start, dur, long, days, hint: partOf(w) ?? a?.[2] ?? null, said: partOf(w) !== null, area: a?.[3] || null, trip: /^travel\b|\bcommut/i.test(title), away: AWAY.test(title) && !/^(drop|pick)\b/i.test(title) };
     r.items.push(prev);
   }
+  settleTrips(r, home);
   return r;
 }
 
@@ -196,12 +276,12 @@ export function readLife(story, settings) {
   for (const d of off.drop) for (const x of items) if (x.title.toLowerCase().includes(d) || d.includes(x.title.toLowerCase())) x.days = x.days.filter((k) => !END.includes(k));
   items.push(...off.items);
   const blocks = [], clash = (s, e, days) => blocks.find((b) => b.at !== null && b.at < e && b.at + b.dur > s && b.days.some((d) => days.includes(d)));
-  const add = (x, at, guess) => { const b = { id: null, title: x.title, cat: settings.areas?.length ? guessCatOr(x, settings) : x.area || guessCat(x.title), times: at === null ? [] : [toTime(at)], dur: x.dur, days: [...x.days], at, guess }; blocks.push(b); return b; };
+  const add = (x, at, guess) => { const b = { id: null, title: x.title, cat: settings.areas?.length ? guessCatOr(x, settings) : x.area || guessCat(x.title), times: at === null ? [] : [toTime(at)], dur: x.dur, days: [...x.days], at, guess, ...(x.way ? { trip: x.way } : {}) }; blocks.push(b); return b; };
   /** Earliest open place from `from`; five minutes to breathe on both sides. */
   const room = (from, x) => { for (let s = Math.ceil(from / 15) * 15; s + x.dur <= bed;) { const c = clash(s, s + x.dur, x.days); if (!c) return s; s = Math.ceil((c.at + c.dur) / 15) * 15; } return null; };
   const inDay = (m) => (m < wake ? m + 1440 : m);
   const real = items.filter((x) => x.days.length);
-  real.forEach((x) => { if (x.start !== null) { const s = inDay(x.start % 1440); x.block = add(x, s, false); } });
+  real.forEach((x) => { if (x.start !== null) { const s = inDay(x.start % 1440); if (x.way && x.guess && clash(s, s + x.dur, x.days)) return; x.block = add(x, s, !!x.guess); } });
   const cursor = {};
   real.forEach((x, i) => {
     const key = x.days.includes(1) || x.days.some((d) => WEEK.includes(d)) ? 'w' : 'e';
@@ -216,13 +296,13 @@ export function readLife(story, settings) {
     if (s !== null && x.area !== 'food') cursor[key] = s + x.dur + (key === 'e' ? 15 : 0);
   });
   real.filter((x) => x.trip && !x.block && !changing).forEach((x) => {
-    const to = real.filter((y) => y.away && y.block?.at != null && y.days.some((d) => x.days.includes(d))).sort((a, b) => b.dur - a.dur)[0];
+    const to = real.filter((y) => y.away && y.block?.at != null && y.days.some((d) => x.days.includes(d))).sort((a, b) => b.days.length - a.days.length || b.dur - a.dur)[0];
     if (!to) { add(x, room(wake + 30, x), true); return; }
     // Both ways, unless something the person placed themselves is already there. Things BEVY only guessed move over.
-    const s = to.block.at - x.dur, e = to.block.at + to.dur, trip = { ...x, days: to.days };
+    x.title = x.title.replace(/\s+(?:to|for|from|each way|both ways|one way)\b.*$/i, ''); const plain = /^travel$/i.test(x.title), s = to.block.at - x.dur, e = to.block.at + to.dur, trip = { ...x, days: to.days };
     for (const [at, way] of [[s, 'to'], [e, 'home']]) {
       for (const b of blocks.filter((b) => b.guess && b.at !== null && b.at < at + x.dur && b.at + b.dur > at && b.days.some((d) => trip.days.includes(d)))) { const old = b.at; b.at = null; const n = room(way === 'to' ? wake + 15 : at + x.dur, b); b.at = n ?? null; b.times = n === null ? [] : [toTime(n)]; if (n === null && old) b.guess = false; }
-      if (at >= wake && at + x.dur <= bed && !clash(at, at + x.dur, trip.days)) add({ ...trip, title: way === 'to' ? x.title : `${x.title}, back home` }, at, true);
+      if (at >= wake && at + x.dur <= bed && !clash(at, at + x.dur, trip.days)) add({ ...trip, area: 'personal', way, title: way === 'home' ? homeward(x.title) : plain ? toward(to.title) : x.title }, at, !x.long);
     }
   });
   // What they want to grow this month gets its own time, spread over the week, after the big things of the day.
@@ -242,6 +322,28 @@ export function readLife(story, settings) {
     blocks: blocks.sort((a, b) => (a.at ?? 9e9) - (b.at ?? 9e9)).map(({ at, ...b }) => b), aims, unsure: [...new Set([...day.unsure, ...off.unsure])].filter(Boolean).slice(0, 5) };
 }
 const guessCatOr = (x, settings) => { const c = guessCat(x.title, settings); return settings.areas.some((a) => a.id === c) ? c : x.area || c; };
+
+/** Someone who is away for hours but never said how they get there: the block to ask about. */
+export const travelAsk = (blocks, days) => blocks.find((b) => b.trip === undefined && b.times.length === 1 && b.dur >= 120 && AWAY.test(b.title) && !/\bhome\b/i.test(b.title) && b.days.some((d) => days.includes(d)) && !blocks.some((t) => isTrip(t) && t.days.some((d) => b.days.includes(d)))) || null;
+/** Puts the way there before a block and the way home after it. Things BEVY only guessed make room. Null when it would start before waking up. */
+export function giveTravel(blocks, block, min, settings) {
+  const { wake, bed } = dayShape(settings), start = dayMin(block.times[0], settings), end = start + block.dur; if (start - min < wake) return null;
+  const at = (b) => dayMin(b.times[0], settings), meet = (a, b) => a.days.some((d) => b.days.includes(d));
+  const trip = (way, s) => ({ id: null, title: way === 'to' ? toward(block.title) : HOMEWARD, cat: 'personal', times: [toTime(s)], dur: min, days: [...block.days], trip: way });
+  const out = [...blocks, trip('to', start - min), trip('home', end)];
+  // From the first clash on, everything BEVY guessed moves down in the same order.
+  const loose = (b) => b.guess && !isTrip(b) && b.times.length === 1;
+  for (const t of out.slice(-2)) {
+    if (!out.some((b) => loose(b) && meet(b, t) && at(b) < at(t) + min && at(b) + b.dur > at(t))) continue;
+    const move = out.filter((b) => loose(b) && meet(b, t) && at(b) + b.dur > at(t)).sort((a, b) => at(a) - at(b)), fixed = out.filter((b) => b.times.length === 1 && !move.includes(b));
+    for (const b of move) {
+      const near = fixed.filter((o) => meet(o, b)); let s = Math.max(at(b), at(t) + min), hit;
+      while ((hit = near.find((o) => at(o) < s + b.dur && at(o) + o.dur > s))) s = at(hit) + hit.dur;
+      const next = { ...b, times: s + b.dur <= bed ? [toTime(s)] : [] }; out[out.indexOf(b)] = next; if (next.times.length) fixed.push(next);
+    }
+  }
+  return out;
+}
 
 /* ---------- goals for the next 30 days ---------- */
 export const AIM_DAYS = 30;

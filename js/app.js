@@ -86,6 +86,7 @@ function rowHtml(o, live) {
   const t = o.task;
   const isNow = live?.current === o;
   const late = live && live.missed.includes(o);
+  if (o.trip) return `<li class="row trip${isNow ? ' now' : ''}"><span class="row-time">${L.fmtTime(o.start)}</span><i class="way"></i><button type="button" class="row-main" data-act="edit" data-id="${t.id}" data-date="${o.date}"><span class="row-title">${esc(t.title)}</span><span class="row-meta">${L.fmtDur(t.dur)}, there by ${L.fmtTime(o.end)}</span></button></li>`;
   const time = o.start !== null ? L.fmtTime(o.start) : '';
   const meta = [area(t.cat), o.start !== null && !o.quick ? L.fmtDur(t.dur) : '', late ? 'not done yet' : ''].filter(Boolean).join(', ');
   return `<li class="row cat-${t.cat}${o.done ? ' done' : ''}${o.quick ? ' quick' : ''}${isNow ? ' now' : ''}">
@@ -94,7 +95,7 @@ function rowHtml(o, live) {
     <button type="button" class="row-main" data-act="edit" data-id="${t.id}" data-date="${o.date}">
       <span class="row-title">${esc(t.title)}${t.star ? '<em class="star">Most important</em>' : ''}</span><span class="row-meta">${meta}</span>
     </button>
-    ${live && !o.done && !o.quick && o.start !== null ? `<button type="button" class="link" data-act="later" data-id="${t.id}" data-key="${o.key}" aria-label="Do ${esc(t.title)} later">Later</button>` : ''}
+    ${live && !o.done && !o.quick ? `<button type="button" class="btn small did" data-act="did" data-id="${t.id}" data-key="${o.key}" aria-label="${esc(t.title)}, done">${icon('check')}Done</button>` : ''}
   </li>`;
 }
 
@@ -171,13 +172,15 @@ const quickForm = (date) => `<form class="quick-add" data-form="quick" data-date
 function nowCard(st) {
   const { bed } = L.dayShape(state.settings);
   const o = st.current;
+  if (o?.trip) return `<section class="now-card" aria-label="Right now"><p class="now-when">Now, until ${L.fmtTime(o.end)}</p><h2>${esc(o.task.title)}</h2>
+    <p>${L.fmtDur(o.end - st.min)} left${st.next ? `. Next: ${esc(st.next.task.title)} at ${L.fmtTime(st.next.start)}` : ''}</p><p>Nothing to tick here. This time is yours: music, a podcast, or just the window.</p></section>`;
   if (o) {
     const pct = Math.round(((st.min - o.start) / o.task.dur) * 100);
     return `<section class="now-card" aria-label="Right now">
       <p class="now-when">Now, until ${L.fmtTime(o.end)}</p><h2>${esc(o.task.title)}</h2>
       <div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
       <p>${L.fmtDur(o.end - st.min)} left${st.next ? `. Next: ${esc(st.next.task.title)} at ${L.fmtTime(st.next.start)}` : ''}</p>
-      <div class="btns"><button type="button" class="btn sun" data-act="toggle" data-id="${o.id}" data-key="${o.key}">Mark done</button>
+      <div class="btns"><button type="button" class="btn sun" data-act="toggle" data-id="${o.id}" data-key="${o.key}">${icon('check')}I finished this</button>
       ${o.quick ? '' : `<button type="button" class="btn ghost" data-act="later" data-id="${o.id}" data-key="${o.key}">Do it later</button>`}</div></section>`;
   }
   const n = st.next;
@@ -190,6 +193,11 @@ function nowCard(st) {
     ${filler && st.min < bed ? `<p>Good moment for “${esc(filler.task.title)}”.</p><div class="btns"><button type="button" class="btn sun" data-act="start-now" data-id="${filler.id}" data-key="${filler.key}">Start it now</button></div>` : ''}</section>`;
 }
 
+/** Until the first tick: how a day with BEVY works. */
+function howHtml(st) {
+  if (state.settings.howSeen || !st.total || state.tasks.some((t) => Object.keys(t.done).length)) return '';
+  return `<section class="how"><h2>How to mark your work done</h2><ol><li>Do the thing, the way you always do.</li><li>Tap <span class="did-pic">${icon('check')}Done</span> next to it. The circle fills with colour.</li><li>Forgot? When its time is over, I ask “Did you do this?” and one tap settles it.</li></ol><p>Everything you tick is counted for you in <a href="#recap">Review</a>.</p><button type="button" class="btn small" data-act="how-ok">Got it</button></section>`;
+}
 function mentorHtml(st) {
   const attrs = (a) => Object.entries(a).filter(([k]) => k !== 'label').map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
   // Things that slipped have their own card with buttons, so do not say it twice.
@@ -333,14 +341,17 @@ const blockCat = (cat) => (cat.startsWith('own:') ? 'personal' : cat);
 function dayBuilder(u) {
   const set = setupSettings(u), days = setupDays(u), v = L.dayRows(u.blocks, set, days), sleep = 1440 - v.awake, name = u.name.trim();
   const note = (b) => (days.every((d) => b.days.includes(d)) && (u.kind !== 'split' || b.days.length === days.length) ? '' : `, ${dayNames(b.days)}`);
-  const row = (b, time, meta, hit) => { const i = u.blocks.indexOf(b); return `<li class="d-block cat-${blockCat(b.cat)}"><span class="row-time">${time}</span><button type="button" class="d-main" data-act="block" data-n="${i}"><strong>${esc(b.title)}</strong><span>${meta}${note(b)}</span>${b.guess ? '<span class="guess">My guess, tap to change</span>' : ''}${hit ? `<span class="tight">Same time as ${esc(hit)}</span>` : ''}</button><button type="button" class="btn icon plain" data-act="block-del" data-n="${i}" aria-label="Remove ${esc(b.title)}">${icon('x')}</button></li>`; };
+  const row = (b, time, meta, hit) => { const i = u.blocks.indexOf(b); return `<li class="d-block cat-${blockCat(b.cat)}${L.isTrip(b) ? ' trip' : ''}"><span class="row-time">${time}</span><button type="button" class="d-main" data-act="block" data-n="${i}"><strong>${esc(b.title)}</strong><span>${meta}${note(b)}</span>${b.guess ? '<span class="guess">My guess, tap to change</span>' : ''}${hit ? `<span class="tight">Same time as ${esc(hit)}</span>` : ''}</button><button type="button" class="btn icon plain" data-act="block-del" data-n="${i}" aria-label="Remove ${esc(b.title)}">${icon('x')}</button></li>`; };
   const tab = (k, l) => `<button type="button" class="btn" data-act="day-view" data-n="${k}" aria-pressed="${u.view === k}">${l}</button>`;
+  const ask = F.travelAsk(u.blocks, days), sum = (f) => v.rows.filter((r) => r.block && f(r.block)).reduce((n, r) => n + r.block.dur, 0), way = sum(L.isTrip), big = v.rows.filter((r) => r.block && !L.isTrip(r.block)).sort((a, b) => b.block.dur - a.block.dur)[0]?.block;
   const told = u.heard && !u.direct && u.blocks.length, guessed = u.blocks.some((b) => b.guess), open = v.awake - v.filled;
   const end = (k, l, x = '') => `<li class="d-end"><label for="d-${k}">${l}</label><input id="d-${k}" type="time" name="${k}" value="${u[k]}" required>${x}</li>`;
   return `<h1>${told ? `${name ? `${esc(name)}, this` : 'This'} is your day` : 'Make your day yours'}</h1>
     <p>${told ? `I built it only from what you told me.${v.filled && open >= 60 ? ` You still have ${L.fmtDur(open)} open for yourself.` : ''}${guessed ? ' Where you gave no time, I guessed one, so please check those.' : ''}${u.askEnds ? ` You did not say when you ${u.askEnds}, so set that below.` : ''}` : 'Fill it the way you live it, from waking up to sleeping. Leave open whatever you like.'}</p>
     ${u.unsure.length ? `<section class="unsure"><h2>I was not sure about these</h2><p>Tap one to add it, or leave it.</p><div class="picks">${u.unsure.map((x, i) => `<button type="button" data-act="unsure" data-n="${i}">${icon('plus')}${esc(x)}</button>`).join('')}</div></section>` : ''}
     ${u.kind === 'split' ? `<div class="btns span">${tab('week', 'Weekdays')}${tab('weekend', 'Weekends')}${u.view === 'weekend' && !v.rows.some((r) => r.block) && u.blocks.length ? '<button type="button" class="link" data-act="day-copy">Copy my weekdays</button>' : ''}</div>` : '<button type="button" class="link" data-act="day-split">My weekends are different</button>'}
+    ${ask ? `<section class="far"><h2>How long does it take to get to ${esc(ask.title.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase()))}?</h2><p>I will keep that time free, on the way there and on the way home.</p><div class="picks">${[15, 30, 45, 60, 90, 120].map((m) => `<button type="button" data-act="far" data-n="${u.blocks.indexOf(ask)}" data-min="${m}">${L.fmtDur(m)}</button>`).join('')}<button type="button" data-act="far" data-n="${u.blocks.indexOf(ask)}" data-min="0">No travel</button></div></section>` : ''}
+    ${big && u.kind !== 'change' ? `<p class="d-sum">${[[big.title, big.dur], ['Travel', way], ['Sleep', sleep], ['Open', open]].filter(([, m]) => m > 0).map(([k, m]) => `<span>${esc(k)} <strong>${L.fmtDur(m)}</strong></span>`).join('')}</p>` : ''}
     <ol class="d-day">${end('wake', 'Wake up')}
       ${v.rows.map((r) => (r.gap ? `<li class="d-gap"><span class="row-time"></span><button type="button" data-act="block" data-time="${L.toTime(r.start)}">${L.fmtDur(r.gap)} open. Tap to add</button></li>` : row(r.block, L.fmtTime(r.start), `until ${L.fmtTime(r.end)}, ${L.fmtDur(r.block.dur)}`, r.hit))).join('')}
       ${end('bed', 'Sleep', `<span>${L.fmtDur(sleep)}</span>`)}</ol>
@@ -350,7 +361,8 @@ function dayBuilder(u) {
     <div>${state.settings.notify ? '' : `<label class="check"><input type="checkbox" name="remind"${u.remind ? ' checked' : ''}> Remind me when it is time</label>`}
     <label class="check"><input type="checkbox" name="cycleOn"${u.cycleOn ? ' checked' : ''}> Track my menstrual cycle</label></div>
     ${u.again && !u.direct && u.heard ? '<p class="hint">Saving replaces your current routine. Everything you did before stays in Review.</p>' : ''}
-    <div class="btns"><button class="btn primary big">${u.again ? 'Save my day' : u.blocks.length ? 'Start my day' : 'Start with an open day'}</button>${u.direct ? '' : '<button type="button" class="link" data-act="setup-back">Back</button>'}</div>`;
+    ${u.again ? '' : `<p class="hint">Next, you live it. When something is finished, tap Done beside it on your Today page.</p>`}
+    <div class="btns stick"><button class="btn primary big">${u.again ? 'Save my day' : u.blocks.length ? 'Start my day' : 'Start with an open day'}</button>${u.direct ? '' : '<button type="button" class="link" data-act="setup-back">Back</button>'}</div>`;
 }
 /** Add or change one block of the day. `b` may come from an idea and have no place in the list yet. */
 function blockDialog(b, n) {
@@ -387,9 +399,9 @@ function cheerCard(st) {
 }
 /** One line for the whole day: sleep, what got done, what is still planned and open time. */
 function hoursHtml() {
-  const t = today(), h = L.dayHours(state, t), total = Math.max(1440, h.sleep + h.doneMin + h.left);
+  const t = today(), h = L.dayHours(state, t), total = Math.max(1440, h.sleep + h.doneMin + h.left + h.way);
   const parts = [{ k: 'sleep', name: h.logged ? 'Sleep' : 'Sleep (planned)', min: h.sleep }, ...h.areas.map((a) => ({ k: `cat-${a.cat}`, name: L.areaName(state.settings, a.cat), min: a.min })),
-    { k: 'left', name: 'Still planned', min: h.left }, { k: 'open', name: 'Open time', min: h.open }].filter((p) => p.min > 0);
+    { k: 'way', name: 'On the way', min: h.way }, { k: 'left', name: 'Still planned', min: h.left }, { k: 'open', name: 'Open time', min: h.open }].filter((p) => p.min > 0);
   return `<section class="hours"><h2>Your 24 hours</h2><p>${h.doneMin ? `You have put <strong>${L.fmtDur(h.doneMin)}</strong> into things that matter to you today.` : 'Tick something off and it shows up here.'}</p>
     <div class="h-line" aria-hidden="true">${parts.map((p) => `<i class="${p.k}" style="width:${((p.min / total) * 100).toFixed(2)}%"></i>`).join('')}</div>
     <ul>${parts.map((p) => `<li><i class="${p.k}"></i>${esc(p.name)} <strong>${L.fmtDur(p.min)}</strong></li>`).join('')}</ul></section>`;
@@ -433,12 +445,36 @@ const TOLD = {
   off: [['A college student', 'I help with washing and cooking, and spend time with family.'], ['Someone working', 'Movies, one project, and editing videos for my page.'], ['Studying abroad', 'Laundry and groceries on Saturday. Sunday is for rest.']],
   month: [['A college student', 'Learn DSA and build one project.'], ['Someone working', 'Finish my portfolio, 2 hours on Saturday.'], ['Studying abroad', 'Apply for internships twice a week and improve my English.']],
 };
+/** Sentence starts to tap. Each one goes away once it has been said. */
+const STARTS = {
+  day: [['I wake up at', /\b(wake|woke|up at|get up)/i], ['I leave home at', /\b(leave|start from|set off|travel|bus|train|metro|commut|from home)/i], ['I am at work or college from', /\b(work|college|office|class|school|shift|job|universit)/i], ['I am back home at', /\b(home|hostel|back)\b(?! at$)/i], ['In the evening I', /\b(evening|dinner|cook|after (work|college|that|com))/i], ['I go to sleep at', /\b(sleep|bed)\b/i]],
+  off: [['On Saturday I', /saturday/i], ['On Sunday I', /sunday/i], ['In the evening I', /evening/i]],
+  month: [['I want to learn', /\blearn/i], ['I want to finish', /\bfinish|complete/i], ['Every day I want to', /every ?day|daily/i], ['Twice a week I want to', /a week/i]],
+};
+/** What BEVY has understood so far, shown while someone is still writing. */
+function heardHtml(u) {
+  const key = { 2: 'day', 3: 'off', 4: 'month' }[u.step], text = key && u.story[key].trim(); if (!key) return '';
+  const left = STARTS[key].filter(([, re]) => !re.test(text)), starts = left.length ? `<div class="picks starts" role="group" aria-label="Tap to start a sentence">${left.map(([s]) => `<button type="button" data-act="start" data-n="${s}">${s}…</button>`).join('')}</div>` : '';
+  if (!text || text.length < 8) return starts;
+  let rows = [];
+  if (key === 'month') rows = F.readAims(text).map((a) => ['', a.title]);
+  else {
+    const r = F.readLife({ day: key === 'day' ? text : u.story.day, off: key === 'off' ? text : '', month: '' }, state.settings), day = key === 'day' ? 1 : 6;
+    const mine = r.blocks.filter((b) => (key === 'day' ? b.days.some((d) => d >= 1 && d < 6) : b.days.some((d) => d === 6 || d === 0)));
+    rows = [...(key === 'day' && r.knowsWake ? [[L.fmtTime(L.toMin(r.wake)), 'Wake up']] : []), ...mine.map((b) => [b.guess || !b.times.length ? '' : L.fmtTime(L.toMin(b.times[0])), `${b.title}${b.guess || b.dur < 60 ? '' : `, ${L.fmtDur(b.dur)}`}`]), ...(key === 'day' && r.knowsBed ? [[L.fmtTime(L.toMin(r.bed)), 'Sleep']] : [])];
+  }
+  return `${starts}${rows.length ? `<div class="heard"><h2>What I understood so far</h2><ul>${rows.slice(0, 14).map(([t, x]) => `<li><span>${t || 'I pick a time'}</span>${esc(x)}</li>`).join('')}</ul>${rows.some(([t]) => !t) && key !== 'month' ? '<p class="hint">You can change everything on the last step.</p>' : ''}</div>` : ''}`;
+}
+let hearTimer;
+function hearLive() { clearTimeout(hearTimer); hearTimer = setTimeout(() => { const box = $('#heard'); if (box && ui.setup) box.innerHTML = heardHtml(ui.setup); }, 350); }
+const STEP_NAMES = ['You', 'Your day', 'Days off', 'This month', 'Check it'];
 function setupHtml() {
   const u = (ui.setup ||= newSetup(false)), hi = u.name.trim() ? esc(u.name.trim()) : '';
   const back = '<button type="button" class="link" data-act="setup-back">Back</button>';
   const tell = (key, title, text, hint, next, extra = '') => `<h1>${title}</h1><p>${text}</p>
       <label class="tell"><span class="vh">${title}</span><textarea name="${key}" rows="7" maxlength="3000" placeholder="${hint}">${esc(u.story[key])}</textarea></label>
-      <p class="hint">Write it the way you would tell a friend. You can also tap the microphone on your keyboard and just talk.</p>
+      <p class="hint">Write it like you would tell a friend, or tap the microphone on your keyboard and just talk.</p>
+      <div id="heard" class="heard-box" aria-live="polite">${heardHtml(u)}</div>
       <details class="told"><summary>See how others told it</summary>${TOLD[key].map(([w, t]) => `<p><strong>${w}</strong> ${t}</p>`).join('')}</details>
       <div class="btns"><button class="btn primary big">${next}</button>${extra}${back}</div>`;
   const body = {
@@ -447,14 +483,14 @@ function setupHtml() {
       <div class="fields"><label>Your name <input name="name" maxlength="40" value="${esc(u.name)}" autocomplete="given-name"></label></div>
       <div class="btns"><button class="btn primary big">Let's begin</button></div>
       <p class="hint">What you tell me stays ${native ? 'on this phone' : 'in this browser'}. There is no account, and nobody else can read it.</p>`,
-    2: () => tell('day', `${hi ? `${hi}, what` : 'What'} does a normal day look like for you?`, 'From waking up to going to sleep. Add times if you have them.', 'I wake up at…', 'Next'),
+    2: () => tell('day', `${hi ? `${hi}, what` : 'What'} does a normal day look like for you?`, 'From waking up to going to sleep. Say when you leave home and when you are back, and I work out your travel time.', 'I wake up at 6. I leave for work at 7:30, work 9 to 6, and I am home at 7…', 'Next'),
     3: () => tell('off', 'And your weekends or days off?', 'Chores, family, rest, your own projects. Whatever they really look like.', 'On Saturday I…', 'Next', '<button type="button" class="btn" data-act="off-same">Same as every day</button>'),
     4: () => tell('month', 'What do you want to get better at this month?', "Say it as big or small as you like. I'll find time for it in your week.", 'I want to learn…', 'Show me my day'),
     5: () => dayBuilder(u),
   }[u.step]();
   return `<form class="welcome" data-form="welcome">${u.again ? '<button type="button" class="link" data-act="setup-close">Close without changes</button>'
     : u.step === 1 ? `<div class="hero"><img src="icons/bevy-wordmark.svg" alt="BEVY"><p>Be a better version of yourself</p></div>${!native && /Android/.test(navigator.userAgent) ? `<a class="btn" href="${APK}">Get the Android app</a>` : ''}` : ''}
-    ${u.direct ? '' : `<p class="steps-at">${u.step} of ${STEPS}</p>`}${body}</form>`;
+    ${u.direct ? '' : `<div class="steps-at"><p>Step ${u.step} of ${STEPS}: <strong>${STEP_NAMES[u.step - 1]}</strong></p><div aria-hidden="true">${STEP_NAMES.map((_, i) => `<i${i < u.step ? ' class="on"' : ''}></i>`).join('')}</div></div>`}${body}</form>`;
 }
 const goSetup = (step) => { ui.setup.step = step; render(); scrollTo(0, 0); $('#main').focus({ preventScroll: true }); };
 
@@ -573,8 +609,8 @@ const views = {
     }).join('');
     const { bed } = L.dayShape(state.settings), picks = st.min < bed - 30 ? L.quickPicks(state, st.date) : [];
     return `<header class="head"><div><p>${hi}</p><h1>${L.DAY_NAMES[L.dow(st.date)]}, ${L.fmtDate(st.date)}</h1></div>
-      <p class="count"><strong>${st.done}</strong> of ${st.occs.length} done</p></header>
-      ${updateCard()}${recapCard(st.date)}${soonHtml(st.date)}<div class="today"><div class="t-now">${cheerCard(st)}${nowCard(st)}${missedHtml(st)}</div>
+      <p class="count"><strong>${st.done}</strong> of ${st.total} done</p></header>
+      ${updateCard()}${recapCard(st.date)}${soonHtml(st.date)}<div class="today"><div class="t-now">${cheerCard(st)}${nowCard(st)}${missedHtml(st)}${howHtml(st)}</div>
       <section class="plan t-main">${quickForm()}
         <button type="button" class="sort-open" data-act="sort-open">${icon('sort')}<span><strong>${ui.sort ? 'Go back to sorting my list' : 'Sort my list'}</strong>${state.later.length ? `${plural(state.later.length, 'thing')} can wait: ${esc(state.later.slice(0, 2).map((x) => x.title).join(', '))}${state.later.length > 2 ? '…' : ''}` : 'Too much to do? Write it all down and see what comes first.'}</span></button>
         ${picks.length ? `<div class="picks" role="group" aria-label="Add with one tap">${picks.map((p) => `<button type="button" class="cat-${p.cat}" data-act="pick" data-title="${esc(p.title)}">${icon('plus')}${esc(p.title)}</button>`).join('')}</div>` : ''}
@@ -740,16 +776,29 @@ function recapHtml() {
     r.best && r.best.n > 1 && ['Your fullest day', `${L.DAY_NAMES[L.dow(r.best.date)]}, ${L.fmtDate(r.best.date)}`, `You ticked off ${r.best.n} things.`],
     r.goals && ['Weekly goals', `${r.reached} of ${r.goals} reached`, r.reached ? 'You planned it, then you did it.' : 'A smaller goal may fit better.'],
     r.sleep !== null && ['Sleep', L.fmtDur(r.sleep), `On average each night. Your target is ${L.fmtDur(L.sleepTarget(state.settings))}.`],
+    r.travel > 0 && ['On the way', r.travel < 90 ? L.fmtDur(r.travel) : plural(Math.round(r.travel / 60), 'hour'), 'Planned travel time. It is part of your day too.'],
     r.screen !== null && ['Screen time', L.fmtDur(r.screen), `On average each day. Your limit is ${L.fmtDur(state.settings.screenLimit)}.`],
   ].filter(Boolean);
   return `${head}<div class="recap">
     <section class="r-hero${year ? ' wide' : ''}"><p>${who} finished</p><p class="r-big">${total}</p><p>${[r.tasks && plural(r.tasks, 'task'), r.habits && plural(r.habits, 'small habit')].filter(Boolean).join(' and ')}${r.min ? `, about ${r.min < 90 ? L.fmtDur(r.min) : plural(Math.round(r.min / 60), 'hour')} of planned time` : ''}</p></section>
     ${year ? yearDays(r) : monthDays(r)}
+    ${year ? '' : planVsDone(r)}
     ${year || week ? '' : improvedHtml(t)}
     ${r.areas.length ? `<section class="r-areas"><h2>Where your effort went</h2><ul>${r.areas.slice(0, 6).map((a) => `<li class="cat-${a.cat}"><span>${area(a.cat)}</span><span>${L.fmtDur(a.min)}</span><i style="width:${(a.min / top) * 100}%"></i></li>`).join('')}</ul></section>` : ''}
     ${facts.length ? `<div class="r-facts">${facts.map(([k, v, d]) => `<section class="r-fact"><h2>${k}</h2><p class="r-mid">${v}</p><p>${d}</p></section>`).join('')}</div>` : ''}
     ${r.wins.length ? `<section class="r-wins"><h2>What went well, in your words</h2><ul>${(ui.allWins ? r.wins : r.wins.slice(-8)).map((w) => `<li><span>${L.fmtDate(w.date)}</span>${esc(w.text)}</li>`).join('')}</ul>${r.wins.length > 8 && !ui.allWins ? `<button type="button" class="link" data-act="all-wins">Show all ${r.wins.length}</button>` : ''}</section>` : ''}
     <section class="r-end"><p class="r-mid">${r.over ? `That was your ${week ? 'week' : year ? y : monthName(ui.recap)}.` : `And the ${what} is not over yet.`}</p><p>${r.over ? `Every one of these was a choice you made. Take what worked into the next ${what}.` : 'Every tick you add today shows up here.'}</p><div class="btns"><button type="button" class="btn small" data-act="share" data-n="${what}">Make a picture to share</button></div></section></div>`;
+}
+/** Planned next to done, one line for each thing, so it is clear what holds and what slips. */
+function planVsDone(r) {
+  const xs = r.plan.filter((x) => x.due).sort((a, b) => a.small - b.small || b.due - a.due || b.done / b.due - a.done / a.due), real = xs.filter((x) => !x.small), all = real.length ? real : xs; if (!all.length) return '';
+  const due = all.reduce((n, x) => n + x.due, 0), done = all.reduce((n, x) => n + x.done, 0), pct = Math.round((done / due) * 100);
+  const weak = real.filter((x) => x.due >= 3 && x.done / x.due < .5 && findTask(x.id)?.repeat !== 'none' && findTask(x.id)).sort((a, b) => a.done / a.due - b.done / b.due)[0], show = ui.allPlan ? xs : xs.slice(0, 8);
+  return `<section class="r-plan"><h2>Planned and done</h2><p>You did <strong>${done} of ${due}</strong> things you planned. That is ${pct}%.</p>
+    <ul>${show.map((x) => `<li class="cat-${x.cat}"><span>${esc(x.title)}</span><span>${x.done === x.due ? `All ${x.due}` : `${x.done} of ${x.due}`}</span><i><b style="width:${(x.done / x.due) * 100}%"></b></i></li>`).join('')}</ul>
+    ${xs.length > 8 && !ui.allPlan ? `<button type="button" class="link" data-act="all-plan">Show all ${xs.length}</button>` : ''}
+    ${weak ? `<div class="r-tip"><p><strong>${esc(weak.title)}</strong> happened ${weak.done ? `${weak.done} of ${weak.due} times` : 'none of the planned times'}. Maybe its time does not suit you.</p><button type="button" class="btn small" data-act="edit" data-id="${weak.id}">Change its time</button></div>` : ''}
+    ${r.over ? '' : '<p class="hint">Today only counts what you have already ticked.</p>'}</section>`;
 }
 function monthDays(r) {
   const most = Math.max(1, ...r.days.map((d) => d.n));
@@ -878,6 +927,7 @@ function taskDialog(t, date) {
     <label class="check"><input type="checkbox" name="star"${t.star ? ' checked' : ''}> This is the most important one</label>
     <label>Notes <textarea name="note" rows="2" maxlength="1000">${esc(t.note)}</textarea></label>
     <div class="btns"><button class="btn primary">Save</button>
+    ${!isNew && date === today() && t.times.length === 1 && !L.isTrip(t) && !t.done[`${date}#0`] ? `<button type="button" class="btn" data-act="later" data-id="${t.id}" data-key="${date}#0">Do it later today</button>` : ''}
     ${!isNew && t.repeat !== 'none' && date && L.occursOn(t, date) ? `<button type="button" class="btn" data-act="skip" data-id="${t.id}" data-date="${date}">Skip ${esc(L.relDay(date, today()).toLowerCase())}</button>` : ''}
     ${isNew ? '' : `<button type="button" class="btn danger" data-act="del-task" data-id="${t.id}">${t.repeat === 'none' ? 'Delete' : 'Delete routine'}</button>`}</div></form>`);
   draft = isNew ? t : null;
@@ -1029,9 +1079,23 @@ const acts = {
   'aim-done'(d) { const a = state.aims.find((x) => x.id === d.id); commit(() => { a.reached = today(); }, `You reached “${a.title}”. Be proud of that.`); confetti(); },
   'aim-again'(d) { const a = state.aims.find((x) => x.id === d.id); commit(() => { a.start = today(); }, `${F.AIM_DAYS} fresh days for “${a.title}”.`); },
   'aim-del'(d) { commit(() => { state.aims = state.aims.filter((a) => a.id !== d.id); state.tasks.forEach((t) => { if (t.goalId === d.id) t.goalId = null; }); }, 'Goal deleted. Its tasks stay in your day.'); },
+  'all-plan'() { ui.allPlan = true; render(); },
   'aim-time'(d) { const a = state.aims.find((x) => x.id === d.id); taskDialog(L.newTask({ title: a.title, cat: a.cat, goalId: a.id, date: today(), dur: 45, repeat: 'weekly', days: [1, 3, 5] }), today()); },
   'day-split'() { readSetup(); Object.assign(ui.setup, { kind: 'split', view: 'weekend' }); render(); },
   'off-same'() { readSetup(); ui.setup.story.off = 'Same as every day'; goSetup(4); },
+  far(d) {
+    readSetup();
+    const u = ui.setup, b = u.blocks[+d.n], min = +d.min, before = u.blocks; if (!b) return;
+    const next = min ? F.giveTravel(u.blocks, b, min, setupSettings(u)) : u.blocks.map((x) => (x === b ? { ...b, trip: 'none' } : x));
+    if (!next) { toast(`You would have to leave before you wake up at ${L.fmtTime(L.toMin(u.wake))}. Change your waking time first.`, null, '', 7000); return; }
+    u.blocks = next; render();
+    if (min) toast(`${L.fmtDur(min)} added before and after ${b.title}.`, () => { u.blocks = before; render(); });
+  },
+  start(d) {
+    const t = $('form.welcome textarea'); if (!t) return;
+    const had = t.value.trimEnd(); t.value = `${had}${had && !/[.!?,]$/.test(had) ? '.' : ''}${had ? ' ' : ''}${d.n} `;
+    t.focus(); t.setSelectionRange(t.value.length, t.value.length); readSetup(); hearLive();
+  },
   'aim-drop'(d) {
     readSetup();
     const u = ui.setup, n = +d.n, before = [u.aims, u.blocks];
@@ -1060,15 +1124,19 @@ const acts = {
     toast(`${title} removed${u.kind === 'split' ? ` from your ${u.view === 'week' ? 'weekdays' : 'weekends'}` : ''}.`, () => { u.blocks = before; render(); });
   },
   earlier() { ui.showEarlier = !ui.showEarlier; render(); },
+  did(d) { acts.toggle(d); },
+  'how-ok'() { commit(() => { state.settings.howSeen = true; }, null, false); },
   toggle(d) {
     const t = findTask(d.id); if (!t) return;
+    const on = !t.done[d.key], n = L.doneOn(state, today()).n + 1;
     let win;
-    commit(() => { if (t.done[d.key]) delete t.done[d.key]; else { t.done[d.key] = true; if (d.key.startsWith(today())) win = L.winNow(state, t, today()); } });
+    commit(() => { if (t.done[d.key]) delete t.done[d.key]; else { t.done[d.key] = true; if (d.key.startsWith(today())) win = L.winNow(state, t, today()); } }, on ? `${t.title}: done.${d.key.startsWith(today()) && n > 1 ? ` That is ${n} today.` : ' Well done.'}` : `${t.title} is not done any more.`);
     celebrate(win);
   },
   edit(d) { const t = findTask(d.id); if (t) taskDialog(t, d.date); },
   later(d) {
     const o = occOf(d.id, d.key); if (!o) return;
+    if (dlg.open) dlg.close();
     const now = L.clock(state.settings).min;
     const slot = L.findSlot(state, o.date, o.task.dur, Math.max(now + 30, o.start + 15), o.id);
     if (slot) commit(() => retime(o.task, o.key, slot), `Moved to ${L.fmtTime(slot)}.`);
@@ -1157,7 +1225,7 @@ const acts = {
   'open-review'() {
     const t = today(), st = L.dayStatus(state), r = state.reviews[t] || { mood: 3, win: '' };
     const open = st.occs.filter((o) => !o.done && o.task.repeat === 'none').length;
-    openDialog('Close the day', `<form data-form="review" class="fields"><p>You finished ${st.done} of ${st.occs.length}. ${st.done ? 'That counts.' : 'Some days are like this. Tomorrow is a clean map.'}</p>
+    openDialog('Close the day', `<form data-form="review" class="fields"><p>You finished ${st.done} of ${st.total}. ${st.done ? 'That counts.' : 'Some days are like this. Tomorrow is a clean map.'}</p>
       <fieldset class="seg"><legend>How was today?</legend>${[['1', 'Rough'], ['2', 'Okay'], ['3', 'Good'], ['4', 'Great']].map(([k, v]) => `<label><input type="radio" name="mood" value="${k}"${+k === r.mood ? ' checked' : ''}><span>${v}</span></label>`).join('')}</fieldset>
       <label>One thing that went well <input name="win" maxlength="300" value="${esc(r.win)}"></label>
       ${open ? `<label class="check"><input type="checkbox" name="carry" checked> Move ${plural(open, 'unfinished task')} to tomorrow</label>` : ''}
@@ -1320,6 +1388,7 @@ const forms = {
       }
     }
     if (old?.aim !== undefined) b.aim = old.aim;
+    if (old?.trip) b.trip = old.trip;
     if (old) u.blocks[+f.dataset.n] = b; else u.blocks.push(b);
     if (f.dataset.unsure) u.unsure = u.unsure.filter((_, i) => i !== +f.dataset.unsure);
     dlg.close();
@@ -1444,7 +1513,7 @@ document.addEventListener('submit', (e) => {
 });
 document.addEventListener('input', (e) => {
   if (e.target.form?.dataset.form === 'welcome') {
-    readSetup();
+    readSetup(); if (e.target.tagName === 'TEXTAREA') hearLive();
   }
   if (e.target.form?.dataset.form === 'sort') readSort();
   if (e.target.form?.dataset.form === 'times') showTimes();
@@ -1518,7 +1587,7 @@ async function popup(title, body, tag, data) {
 /* On Android the phone itself holds the alarms, so they ring when BEVY is closed. */
 const SNOOZE = 2e9; // ids from here up are one-off nudges, below are the plan
 const alarm = (x, id) => ({ id, title: x.title, body: x.body, channelId: 'reminders', ...(x.at ? { schedule: { at: x.at, allowWhileIdle: true } } : {}), // no time means show it now
-  ...(x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : ['recap', 'cheer', 'date'].includes(x.id) ? { extra: { [x.id]: true } } : {}) });
+  ...(x.trip ? {} : x.key ? { actionTypeId: 'task', extra: { id: x.id, key: x.key } } : ['recap', 'cheer', 'date'].includes(x.id) ? { extra: { [x.id]: true } } : {}) });
 const alarmId = (x) => { let h = 7; for (const c of `${x.id}${x.key}${+x.at}${x.title}${x.id === 'cheer' ? x.body : ''}`) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0; return h % (SNOOZE - 1) + 1; };
 let alarmTimer, alarmWork = Promise.resolve();
 function queueAlarms() {
@@ -1562,9 +1631,9 @@ async function startNative() {
 }
 let snoozed = [];
 function remind(o) {
-  const body = o.quick ? `It is ${L.fmtTime(o.start)}.` : `${L.fmtTime(o.start)} to ${L.fmtTime(o.end)}`;
-  if (!native) popup(o.task.title, body, `${o.id}${o.key}`, { id: o.id, key: o.key }); // the phone rings by itself
-  if (!document.hidden) toast(`${o.task.title}. ${body}`, () => reminderAct({ act: 'done', id: o.id, key: o.key }), 'Done', 30000);
+  const body = L.remindText(o);
+  if (!native) popup(o.task.title, body, `${o.id}${o.key}`, o.trip ? undefined : { id: o.id, key: o.key }); // the phone rings by itself
+  if (!document.hidden) toast(`${o.task.title}. ${body}`, !o.trip && (() => reminderAct({ act: 'done', id: o.id, key: o.key })), 'Done', 30000);
 }
 function reminderAct({ act, id, key }) {
   const o = typeof key === 'string' && /^\d{4}-\d{2}-\d{2}#\d+$/.test(key) ? occOf(id, key) : null;
