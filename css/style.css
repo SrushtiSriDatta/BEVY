@@ -3,7 +3,7 @@
   --f-hero: 3.5rem; --f-title: 1.25rem; --f-body: 1rem; --f-small: .8125rem;
   --bg: #fffaf6; --panel: #fff; --ink: #0b2f2a; --soft: #55645f; --rule: #f0dfd0; --edge: #948376; --well: #ffeee0;
   --accent: #ff7d3b; --on-accent: #0b2f2a; --link: #b23a0c; --alert: #b4461f; --alert-bg: #ffe6dc; --danger: #a32a2a;
-  --dawn: linear-gradient(120deg, #ffcb45, #ff9a4d 55%, #ff7a90); --glass: #fffaf6b8; --glass-edge: #ffffffb3; --lift: 0 8px 24px #8a3c1014;
+  --g1: #ffcb45; --g2: #ff9a4d; --g3: #ff7a90; --dawn: linear-gradient(120deg, var(--g1), var(--g2) 55%, var(--g3)); --glass: #fffaf6b8; --glass-edge: #ffffffb3; --lift: 0 8px 24px #8a3c1014;
   --period: #d6456b; --period-bg: #fbdfe6;
   --home: #a86a14; --food: #d9542b; --grocery: #4a8a2a; --work: #2f5fc4; --study: #7a4fc9; --skill: #0c8794; --job: #b03a7c; --potd: #8a7400; --health: #2189c4; --personal: #64766f; --indigo: #4b4bd1; --mint: #16805a; --red: #c0342f; --brown: #7d5540;
   color-scheme: light;
@@ -353,8 +353,8 @@ dialog::backdrop { background: #06181599; }
 /* ---------- the look ----------
    One hero on each screen. Sunrise light at the top, clean cards below. Glass only on the menu, the top edge and the main card. */
 body { position: relative; isolation: isolate; }
-body::after { content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: 400px; pointer-events: none; background: radial-gradient(56% 64% at 8% 0, #ffcb45cc, transparent), radial-gradient(56% 72% at 60% -8%, #ff9a4dcc, transparent), radial-gradient(48% 64% at 100% 0, #ff7a90b3, transparent); }
-[data-theme=dark] body::after { opacity: .5; background: radial-gradient(64% 64% at 20% -8%, #ff7d3b99, transparent), radial-gradient(56% 64% at 100% 0, #ff7a9080, transparent); }
+body::after { content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: 400px; pointer-events: none; background: radial-gradient(56% 64% at 8% 0, color-mix(in srgb, var(--g1) 80%, transparent), transparent), radial-gradient(56% 72% at 60% -8%, color-mix(in srgb, var(--g2) 80%, transparent), transparent), radial-gradient(48% 64% at 100% 0, color-mix(in srgb, var(--g3) 70%, transparent), transparent); }
+[data-theme=dark] body::after { opacity: .5; background: radial-gradient(64% 64% at 20% -8%, color-mix(in srgb, var(--accent) 60%, transparent), transparent), radial-gradient(56% 64% at 100% 0, color-mix(in srgb, var(--g3) 50%, transparent), transparent); }
 h1, h2 { font-size: var(--f-title); line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
 .head p { color: var(--ink); font-size: var(--f-small); font-weight: 600; } .head { margin-bottom: 24px; }
 .big { font-size: var(--f-title); font-weight: 700; line-height: 1; letter-spacing: -.01em; } .big b { font-size: var(--f-hero); font-weight: 800; line-height: 1; letter-spacing: -.04em; }
@@ -387,21 +387,21 @@ summary { min-height: 48px; display: list-item; align-content: center; }
 .date-row, .todos li, .d-main, .honest, .r-tip { border-radius: 16px; } .todos li { border: 1px solid var(--rule); min-height: 64px; } .date-row { min-height: 56px; }
 
 /* the main card */
-.now-card { position: relative; background: linear-gradient(120deg, #ffcb45e6, #ff9a4de6 55%, #ff7a90e6); backdrop-filter: blur(24px); border: 1px solid #ffffff80; color: #0b2f2a; border-radius: 24px; padding: 24px; gap: 8px; box-shadow: 0 16px 32px #ff7d3b33; }
+.now-card { position: relative; background: var(--dawn); backdrop-filter: blur(24px); border: 1px solid #ffffff80; color: var(--on-accent); border-radius: 24px; padding: 24px; gap: 8px; box-shadow: 0 16px 32px color-mix(in srgb, var(--accent) 20%, transparent); }
 [data-theme=dark] .now-card { box-shadow: none; background: var(--dawn); }
 .now-card h2 { font-size: var(--f-title); overflow-wrap: anywhere; } .now-when { color: inherit; font-size: var(--f-small); }
-.now-card .bar { background: #0b2f2a2e; } .now-card .bar i { background: #0b2f2a; } .now-card .btns { margin-top: 8px; }
-.now-card .btn.sun { background: #0b2f2a; border-color: #0b2f2a; color: #fff; } .now-card .btn.ghost { border-color: #0b2f2a; color: #0b2f2a; }
-.now-card :focus-visible { outline-color: #0b2f2a; }
-.hero, .recap > .r-hero { background: var(--dawn); color: #0b2f2a; border-color: transparent; } .hero { border-radius: 24px; padding: 24px; }
+.now-card .bar { background: color-mix(in srgb, var(--on-accent) 18%, transparent); } .now-card .bar i { background: var(--on-accent); } .now-card .btns { margin-top: 8px; }
+.now-card .btn.sun { background: var(--on-accent); border-color: var(--on-accent); color: #fff; } .now-card .btn.ghost { border-color: var(--on-accent); color: var(--on-accent); }
+.now-card :focus-visible { outline-color: var(--on-accent); }
+.hero, .recap > .r-hero { background: var(--dawn); color: var(--on-accent); border-color: transparent; } .hero { border-radius: 24px; padding: 24px; }
 .r-big { font-size: var(--f-hero); line-height: 1; } .r-hero p:not(.r-big) { font-size: var(--f-body); }
 .cheer, .proof, .recap-card, .recap > .r-end { background: var(--well); color: var(--ink); border-color: transparent; }
 .cheer .btn, .recap-card .btn, .proof .btn, .recap .r-end .btn { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } .cheer .link, .recap-card .link { color: var(--link); }
 .proof .ico { color: var(--link); } .update, .how, .far { border-color: var(--accent); }
 .r-up li.up { background: var(--accent); color: var(--on-accent); } .r-up li.up small { color: inherit; } .r-up li { border-radius: 16px; }
 .m-root > div { background: var(--panel); color: var(--ink); } .m-cat, .d-main { min-height: 48px; }
-.r-grid i.on, [data-theme=dark] .r-grid i.on { background: color-mix(in srgb, var(--accent) var(--a), var(--panel)); color: var(--ink); } [data-theme=dark] .r-grid i.on { background: color-mix(in srgb, var(--accent) var(--a), #ffd9c4); color: #0b2f2a; }
-:root:not([data-theme=dark]) .y-days i.on { background: color-mix(in srgb, var(--accent) var(--a), #ffe0cc); } [data-theme=dark] .y-days i.on { background: color-mix(in srgb, var(--accent) var(--a), #4a2c1e); }
+.r-grid i.on, [data-theme=dark] .r-grid i.on { background: color-mix(in srgb, var(--accent) var(--a), var(--panel)); color: var(--ink); } [data-theme=dark] .r-grid i.on { background: color-mix(in srgb, var(--accent) var(--a), color-mix(in srgb, var(--accent) 30%, #fff)); color: var(--on-accent); }
+:root:not([data-theme=dark]) .y-days i.on { background: color-mix(in srgb, var(--accent) var(--a), var(--well)); } [data-theme=dark] .y-days i.on { background: color-mix(in srgb, var(--accent) var(--a), var(--well)); }
 
 /* the month sits on a clean sheet */
 .wk { background: var(--panel); border: 1px solid var(--rule); border-bottom: 0; border-radius: 24px 24px 0 0; padding: 16px 8px 8px; } .wk + .grid { background: var(--panel); border: 1px solid var(--rule); border-top: 0; border-radius: 0 0 24px 24px; padding: 0 8px 8px; } .cell { min-width: 0; }
@@ -420,7 +420,7 @@ summary { min-height: 48px; display: list-item; align-content: center; }
 .y-rows button { min-height: 48px; } .stick { background: var(--bg); }
 .plan-rows label { min-height: 48px; } .tints label { width: 48px; height: 48px; }
 dialog { border-radius: 24px; padding: 24px; } dialog::backdrop { background: #0b1715b3; }
-#toast, [data-theme=dark] #toast { background: #0b2f2a; color: #fff; border: 1px solid #ffffff33; border-radius: 16px; } #toast button, [data-theme=dark] #toast button { color: #ffb27d; min-height: 48px; min-width: 48px; }
+#toast, [data-theme=dark] #toast { background: var(--on-accent); color: #fff; border: 1px solid #ffffff33; border-radius: 16px; } #toast button, [data-theme=dark] #toast button { color: var(--g1); min-height: 48px; min-width: 48px; }
 
 /* empty, loading and error */
 .blank { justify-items: start; gap: 8px; box-shadow: none; } .blank > .ico { width: 48px; height: 48px; padding: 12px; border-radius: 16px; background: var(--well); color: var(--link); } .blank > .btns { margin-top: 8px; }

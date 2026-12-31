@@ -309,8 +309,9 @@ async function drawShare(cv, x, rows, name) {
   const c = cv.getContext('2d'), W = 1080, H = 1350, P = 84, font = (w, s) => `${w} ${s}px ${getComputedStyle(document.body).fontFamily}`;
   const fit = (s, max) => { if (c.measureText(s).width <= max) return s; while (s.length > 1 && c.measureText(`${s}…`).width > max) s = [...s].slice(0, -1).join(''); return `${s.trimEnd()}…`; };
   cv.width = W; cv.height = H;
-  const dawn = c.createLinearGradient(0, 0, W, H); [[0, '#ffcb45'], [.55, '#ff9a4d'], [1, '#ff7a90']].forEach(([at, col]) => dawn.addColorStop(at, col));
-  c.fillStyle = dawn; c.fillRect(0, 0, W, H); c.fillStyle = '#0b2f2a'; c.textBaseline = 'alphabetic';
+  const css = getComputedStyle(document.documentElement), tone = (n) => css.getPropertyValue(n).trim(), INK = tone('--on-accent');
+  const dawn = c.createLinearGradient(0, 0, W, H); [[0, tone('--g1')], [.55, tone('--g2')], [1, tone('--g3')]].forEach(([at, col]) => dawn.addColorStop(at, col));
+  c.fillStyle = dawn; c.fillRect(0, 0, W, H); c.fillStyle = INK; c.textBaseline = 'alphabetic';
   c.font = font(600, 42); c.fillText(fit(name ? `${name}, ${x.over}` : x.over, W - 2 * P), P, 130);
   c.font = font(800, 330); const big = Math.min(330, 330 * (W - 2 * P) / Math.max(1, c.measureText(x.big).width)); c.font = font(800, big); c.fillText(x.big, P - 12, 440);
   c.font = font(700, 62); c.fillText(x.label, P, 530); c.font = font(500, 42); c.fillText(fit(x.sub, W - 2 * P), P, 594);
@@ -322,9 +323,9 @@ async function drawShare(cv, x, rows, name) {
   }
   const room = Math.floor((1185 - y) / 74), show = rows.length > room ? rows.slice(0, room - 1) : rows;
   c.font = font(600, 46);
-  show.forEach((r) => { c.lineWidth = 9; c.lineCap = c.lineJoin = 'round'; c.strokeStyle = '#0b2f2a'; c.beginPath(); c.moveTo(P + 4, y + 30); c.lineTo(P + 16, y + 43); c.lineTo(P + 40, y + 15); c.stroke(); c.fillText(fit(r.text, W - 2 * P - 72), P + 72, y + 46); y += 74; });
+  show.forEach((r) => { c.lineWidth = 9; c.lineCap = c.lineJoin = 'round'; c.strokeStyle = INK; c.beginPath(); c.moveTo(P + 4, y + 30); c.lineTo(P + 16, y + 43); c.lineTo(P + 40, y + 15); c.stroke(); c.fillText(fit(r.text, W - 2 * P - 72), P + 72, y + 46); y += 74; });
   if (show.length < rows.length) c.fillText(`and ${rows.length - show.length} more`, P + 72, y + 46);
-  c.fillRect(0, H - 150, W, 150); c.fillStyle = '#ffcb45'; c.font = font(800, 58); c.fillText('BEVY', P, H - 55);
+  c.fillRect(0, H - 150, W, 150); c.fillStyle = tone('--g1'); c.font = font(800, 58); c.fillText('BEVY', P, H - 55);
   c.fillStyle = '#fff'; c.font = font(500, 36); c.textAlign = 'right'; c.fillText('Be a better version of yourself', W - P, H - 60); c.textAlign = 'left';
 }
 let shareNow = null;
@@ -1575,7 +1576,7 @@ let last = L.clock(state.settings);
 /** Show a system notification. False if the browser will not allow it. */
 function confetti() {
   const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
-  box.innerHTML = Array.from({ length: 28 }, (_, i) => `<i style="left:${(i * 37) % 100}%;--d:${(i % 7) * 90}ms;--x:${((i * 53) % 120) - 60}px;background:${['#ffcb45', '#ff7d3b', '#ff7a90', '#16805a', '#2b8fd0'][i % 5]}"></i>`).join('');
+  box.innerHTML = Array.from({ length: 28 }, (_, i) => `<i style="left:${(i * 37) % 100}%;--d:${(i % 7) * 90}ms;--x:${((i * 53) % 120) - 60}px;background:var(--${['g1', 'accent', 'g3', 'mint', 'health'][i % 5]})"></i>`).join('');
   document.body.append(box); setTimeout(() => box.remove(), 3200);
 }
 /** The last task of the day is done: tell the phone, and throw a little confetti. */
