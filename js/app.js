@@ -396,15 +396,17 @@ function syncBlock() {
   $('.b-set', f).hidden = any; $('.b-any', f).hidden = !any;
 }
 /** In the last hour before bed: what today held, said kindly. */
+/** Emojis are for the phone's notifications. On screen BEVY keeps to words and its own icons. */
+const plain = (s) => s.replace(/\s*\p{Extended_Pictographic}\uFE0F?/gu, '');
 function cheerCard(st) {
   const w = state.settings.win;
   if (state.settings.cheer !== false && w?.date === st.date && L.dayDone(state, st.date)) {
     const m = L.winText(state, w);
-    return `<section class="cheer"><h2>${esc(m.title)}</h2><p>${esc(m.body)}</p><div class="btns">${state.reviews[st.date] ? '' : '<button type="button" class="btn small" data-act="open-review">Close my day</button>'}<a class="link" href="#map">See my 24 hours</a></div></section>`;
+    return `<section class="cheer"><h2>${esc(plain(m.title))}</h2><p>${esc(plain(m.body))}</p><div class="btns">${state.reviews[st.date] ? '' : '<button type="button" class="btn small" data-act="open-review">Close my day</button>'}<a class="link" href="#map">See my 24 hours</a></div></section>`;
   }
   if (state.settings.cheer === false || st.min < L.cheerMin(state.settings) || state.reviews[st.date] || !st.occs.length) return '';
   const c = L.cheer(state, st.date);
-  return `<section class="cheer"><h2>${esc(c.title)}</h2><p>${esc(c.body)}</p><div class="btns"><button type="button" class="btn small" data-act="open-review">Close my day</button><a class="link" href="#map">See my 24 hours</a></div></section>`;
+  return `<section class="cheer"><h2>${esc(plain(c.title))}</h2><p>${esc(plain(c.body))}</p><div class="btns"><button type="button" class="btn small" data-act="open-review">Close my day</button><a class="link" href="#map">See my 24 hours</a></div></section>`;
 }
 /** One line for the whole day: sleep, what got done, what is still planned and open time. */
 function hoursHtml() {
