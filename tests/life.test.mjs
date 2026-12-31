@@ -94,7 +94,7 @@ test('travel is asked for once, makes room, and is never something to tick', () 
   assert.deepEqual(w.plan.map((x) => [x.title, x.done, x.due]).sort(), [['Assignments', 1, 2], ['College', 1, 2]]); assert.equal(w.travel, 240);
 });
 
-test('the chosen colours are kept, and an unknown one falls back to Sunny', () => {
+test('the chosen colours are kept, and an unknown one falls back to Sunrise', () => {
   const look = (v) => L.normalize({ ...L.emptyState(), settings: { ...L.DEFAULT_SETTINGS, look: v } }).settings.look;
-  assert.equal(look('ocean'), 'ocean'); assert.equal(look('nope'), 'sunny'); assert.equal(look(undefined), 'sunny');
+  assert.equal(look('ocean'), 'ocean'); assert.equal(look('nope'), 'sunrise'); assert.equal(look(undefined), 'sunrise');
 });

@@ -310,7 +310,8 @@ async function drawShare(cv, x, rows, name) {
   const fit = (s, max) => { if (c.measureText(s).width <= max) return s; while (s.length > 1 && c.measureText(`${s}…`).width > max) s = [...s].slice(0, -1).join(''); return `${s.trimEnd()}…`; };
   cv.width = W; cv.height = H;
   const css = getComputedStyle(document.documentElement), tone = (n) => css.getPropertyValue(n).trim(), INK = tone('--on-accent');
-  c.fillStyle = tone('--accent'); c.fillRect(0, 0, W, H); c.fillStyle = INK; c.textBaseline = 'alphabetic';
+  const blend = c.createLinearGradient(0, 0, W, H); tone('--stops').split(',').forEach((x, i, xs) => blend.addColorStop(i / (xs.length - 1), x.trim()));
+  c.fillStyle = blend; c.fillRect(0, 0, W, H); c.fillStyle = INK; c.textBaseline = 'alphabetic';
   c.font = font(600, 42); c.fillText(fit(name ? `${name}, ${x.over}` : x.over, W - 2 * P), P, 130);
   c.font = font(800, 330); const big = Math.min(330, 330 * (W - 2 * P) / Math.max(1, c.measureText(x.big).width)); c.font = font(800, big); c.fillText(x.big, P - 12, 440);
   c.font = font(700, 62); c.fillText(x.label, P, 530); c.font = font(500, 42); c.fillText(fit(x.sub, W - 2 * P), P, 594);

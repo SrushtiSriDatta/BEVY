@@ -2,6 +2,6 @@
   "appId": "io.github.srushtisridatta.bevy",
   "appName": "BEVY",
   "webDir": "www",
-  "backgroundColor": "#ffffff",
+  "backgroundColor": "#fffaf6",
   "plugins": { "LocalNotifications": { "smallIcon": "ic_stat_bevy", "iconColor": "#0B3F38" } }
 }

@@ -15,13 +15,14 @@
   color-scheme: dark;
 }
 /* Five looks to choose from in Settings. Each has a light and a dark set, all with text contrast of 4.5:1 or more. */
-:root, [data-look=sunny] { --accent: #ffc62e; --on-accent: #0b3f38; --ink: #0b3f38; --bg: #ffffff; --well: #fff3cc; --rule: #eee5c8; --soft: #50655f; --link: #0d6156; --glass: #ffffffb8; }
-[data-look=sunrise] { --accent: #ff7d3b; --on-accent: #0b2f2a; --ink: #0b2f2a; --bg: #fffaf6; --well: #ffeee0; --rule: #f0dfd0; --soft: #55645f; --link: #b23a0c; --glass: #fffaf6b8; }
-[data-look=ocean] { --accent: #4bb4f2; --on-accent: #0a2742; --ink: #0a2742; --bg: #f7fbff; --well: #e0f0fd; --rule: #d3e4f2; --soft: #4d6275; --link: #0b5f9e; --glass: #f7fbffb8; }
-[data-look=berry] { --accent: #ff7fab; --on-accent: #35103a; --ink: #35103a; --bg: #fff8fb; --well: #ffe6ef; --rule: #f3d9e4; --soft: #6b5169; --link: #b01f62; --glass: #fff8fbb8; }
-[data-look=fresh] { --accent: #6fd97c; --on-accent: #0b2f2a; --ink: #0b2f2a; --bg: #f9fdf6; --well: #e6f7e0; --rule: #d6e9d0; --soft: #4f655c; --link: #0f6e45; --glass: #f9fdf6b8; }
-[data-theme=dark], [data-theme=dark][data-look=sunny] { --ink: #f3f7f4; --bg: #0b1a17; --panel: #142723; --well: #21382f; --rule: #2c443d; --soft: #a9bdb6; --link: #ffd45e; --glass: #0b1a17b8; }
-[data-theme=dark][data-look=sunrise] { --ink: #f3f7f4; --bg: #0b1715; --panel: #152421; --well: #21332f; --rule: #2a3d38; --soft: #a9bab4; --link: #ffa36b; --glass: #0b1715b8; }
+:root, [data-look] { --stops: var(--accent), var(--accent); --card: linear-gradient(120deg, var(--stops)); }
+:root, [data-look=sunrise] { --stops: #ffcb45, #ff9a4d, #ff7a90; --accent: #ff7d3b; --on-accent: #0b2f2a; --ink: #0b2f2a; --bg: #fffaf6; --well: #ffeee0; --rule: #f0dfd0; --soft: #55645f; --link: #b23a0c; --glass: #fffaf6b8; }
+[data-look=sunny] { --stops: var(--accent), var(--accent); --accent: #ffc62e; --on-accent: #0b3f38; --ink: #0b3f38; --bg: #ffffff; --well: #fff3cc; --rule: #eee5c8; --soft: #50655f; --link: #0d6156; --glass: #ffffffb8; }
+[data-look=ocean] { --stops: var(--accent), var(--accent); --accent: #4bb4f2; --on-accent: #0a2742; --ink: #0a2742; --bg: #f7fbff; --well: #e0f0fd; --rule: #d3e4f2; --soft: #4d6275; --link: #0b5f9e; --glass: #f7fbffb8; }
+[data-look=berry] { --stops: var(--accent), var(--accent); --accent: #ff7fab; --on-accent: #35103a; --ink: #35103a; --bg: #fff8fb; --well: #ffe6ef; --rule: #f3d9e4; --soft: #6b5169; --link: #b01f62; --glass: #fff8fbb8; }
+[data-look=fresh] { --stops: var(--accent), var(--accent); --accent: #6fd97c; --on-accent: #0b2f2a; --ink: #0b2f2a; --bg: #f9fdf6; --well: #e6f7e0; --rule: #d6e9d0; --soft: #4f655c; --link: #0f6e45; --glass: #f9fdf6b8; }
+[data-theme=dark], [data-theme=dark][data-look=sunrise] { --ink: #f3f7f4; --bg: #0b1715; --panel: #152421; --well: #21332f; --rule: #2a3d38; --soft: #a9bab4; --link: #ffa36b; --glass: #0b1715b8; }
+[data-theme=dark][data-look=sunny] { --ink: #f3f7f4; --bg: #0b1a17; --panel: #142723; --well: #21382f; --rule: #2c443d; --soft: #a9bdb6; --link: #ffd45e; --glass: #0b1a17b8; }
 [data-theme=dark][data-look=ocean] { --ink: #f3f7f4; --bg: #091522; --panel: #122234; --well: #1d3247; --rule: #263e55; --soft: #a5b8ca; --link: #7cc8ff; --glass: #091522b8; }
 [data-theme=dark][data-look=berry] { --ink: #f3f7f4; --bg: #190d1c; --panel: #28172c; --well: #3a2440; --rule: #46304c; --soft: #c3adc6; --link: #ff9fc2; --glass: #190d1cb8; }
 [data-theme=dark][data-look=fresh] { --ink: #f3f7f4; --bg: #0a1713; --panel: #13251f; --well: #1f372e; --rule: #29443a; --soft: #a7bdb3; --link: #8fe59a; --glass: #0a1713b8; }
@@ -361,9 +362,9 @@ dialog::backdrop { background: #06181599; }
 
 /* ---------- the look ----------
    One card on each screen, for what matters most. Everything else is separated by white space and thin lines.
-   24px between sections, 16px at the edges, and 8, 12 or 16px inside. One bright main colour, one deep accent (--link), neutrals. */
+   24px between sections, 16px at the edges, and 8, 12 or 16px inside. One bright main colour, one deep accent (--link), neutrals. Sunrise, the starting look, blends its main colour from yellow to pink. */
 body { position: relative; isolation: isolate; }
-body::after { content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: 320px; pointer-events: none; background: linear-gradient(color-mix(in srgb, var(--accent) 48%, transparent), transparent); }
+body::after { content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: 320px; pointer-events: none; background: var(--card); opacity: .56; -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent); }
 [data-theme=dark] body::after { opacity: .16; }
 h1, h2 { font-size: var(--f-title); line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
 .head p { color: var(--ink); font-size: var(--f-small); font-weight: 600; } .head { margin-bottom: 24px; }
@@ -392,7 +393,7 @@ input[type=checkbox], input[type=radio], [data-theme=dark] input[type=checkbox] 
 .areas button, .picks button { min-height: 48px; border-radius: 24px; background: var(--panel); border-color: var(--rule); }
 summary { min-height: 48px; display: list-item; align-content: center; }
 
-.looks span span { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); }
+.looks span span { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--card); }
 .looks input:checked + span::after { content: ""; margin-left: auto; width: 8px; height: 16px; margin-right: 8px; border: solid var(--link); border-width: 0 3px 3px 0; transform: rotate(45deg) translate(-2px, -2px); }
 .looks > legend { margin-bottom: 8px; } .pick label > span { border-radius: 16px; }
 
@@ -449,7 +450,7 @@ dialog { border-radius: 24px; padding: 16px; } dialog::backdrop { background: #0
 
 /* ---------- no boxes ---------- */
 .msg, .goal, .well .block, .blank, .recap section, .recap > .r-end, .hours, .heard, .sort-items li, .g-today, .ask, .how, .far, .update, .sort-open, .proof, .cheer, .recap-card, .honest, .r-tip, .times-out, .r-up li, .r-up li.up, .r-end { background: none; border: 0; border-radius: 0; padding: 0; color: var(--ink); box-shadow: none; }
-.recap > .r-hero, .hero, .now-card { background: var(--accent); color: var(--on-accent); border: 0; border-radius: 24px; padding: 16px; box-shadow: none; backdrop-filter: none; }
+.recap > .r-hero, .hero, .now-card, [data-theme=dark] .now-card { background: var(--card); color: var(--on-accent); border: 0; border-radius: 24px; padding: 16px; box-shadow: none; backdrop-filter: none; }
 .now-card, .recap > .r-hero { gap: 8px; } .hero img { margin-left: -8px; }
 /* 24px between sections */
 main { padding: 24px 24px 48px; } .welcome, .t-now, .t-tips, .todo, .date-list, .cols, .cols .side, .well { gap: 24px; } .today { gap: 24px 48px; } .cols.cal { gap: 24px 48px; } .well { gap: 24px 48px; } .recap { gap: 24px 48px; }
