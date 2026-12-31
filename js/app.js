@@ -743,6 +743,8 @@ const views = {
         <label class="check"><input type="checkbox" name="cycleOn"${s.cycleOn ? ' checked' : ''}> Track my menstrual cycle</label>
         <div class="pair"><label>Usual cycle, days <input type="number" name="cycleLen" min="15" max="60" value="${s.cycleLen}" required></label><label>Period lasts, days <input type="number" name="periodLen" min="1" max="12" value="${s.periodLen}" required></label></div>
         <button class="btn primary">Save settings</button></form></section>
+      <section class="block"><h2>Your colours</h2><p>Pick the one that feels like you. It changes at once.</p>
+        <div class="pick looks" role="radiogroup" aria-label="Your colours">${Object.entries(L.LOOKS).map(([k, v]) => `<label><input type="radio" name="look" value="${k}"${s.look === k ? ' checked' : ''}><span><span data-look="${k}"></span>${v}</span></label>`).join('')}</div></section>
       <section class="block"><h2>Areas of life</h2><p>Rename these, change their colours, remove what you do not need, and add as many of your own as you like.</p>
         <ul class="areas">${L.areasOf(s).filter((a) => !a.hidden).map((a) => `<li><button type="button" class="cat-${a.id}" data-act="area-edit" data-id="${a.id}" aria-label="Change ${esc(a.name)}"><i></i>${esc(a.name)}</button></li>`).join('')}</ul>
         <div class="btns"><button type="button" class="btn primary" data-act="area-new">Create an area</button>${s.hiddenAreas.map((c) => `<button type="button" class="btn small" data-act="area-back" data-id="${c}">Bring back ${area(c)}</button>`).join('')}</div></section>
@@ -894,8 +896,10 @@ const wideMq = matchMedia('(min-width: 1021px)');
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
 function render() {
   const s = state.settings;
+  document.documentElement.dataset.look = s.look;
   document.documentElement.dataset.theme = s.theme === 'auto' ? (darkMq.matches ? 'dark' : 'light') : s.theme;
   native?.SystemBars?.setStyle({ style: document.documentElement.dataset.theme === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {});
+  $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--g2').trim();
   const setup = !s.ready || !!ui.setup, view = setup ? 'welcome' : ui.view;
   $('#area-tints').textContent = s.areas.map((a) => `.cat-${a.id}{--c:var(--${a.tint})}`).join('');
   // Redrawing replaces the elements, so remember what had focus and hand it back.
@@ -1552,6 +1556,8 @@ document.addEventListener('change', async (e) => {
     ui.sort.items.find((x) => x.id === e.target.dataset.move).move = e.target.value;
     ui.sort.plan = L.planList(state, ui.sort.items); render();
   }
+  // Not redrawn, so anything half typed in the form beside it stays.
+  if (e.target.name === 'look') { state.settings.look = document.documentElement.dataset.look = e.target.value; $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--g2').trim(); if (save()) toast(`${L.LOOKS[e.target.value]} it is.`); }
   if (e.target.id === 'cheer-on') commit(() => { state.settings.cheer = e.target.checked; }, e.target.checked ? 'Happy messages are on.' : 'Happy messages are off.', false);
   if (e.target.name === 'cat') {
     const box = $('.new-area', e.target.closest('.area-pick')), on = e.target.value === '+new';

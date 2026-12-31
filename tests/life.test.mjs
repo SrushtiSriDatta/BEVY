@@ -93,3 +93,8 @@ test('travel is asked for once, makes room, and is never something to tick', () 
   const w = L.weekRecap(s, T, '2026-12-30'); // Wednesday: two days are over, one of them done
   assert.deepEqual(w.plan.map((x) => [x.title, x.done, x.due]).sort(), [['Assignments', 1, 2], ['College', 1, 2]]); assert.equal(w.travel, 240);
 });
+
+test('the chosen colours are kept, and an unknown one falls back to Sunny', () => {
+  const look = (v) => L.normalize({ ...L.emptyState(), settings: { ...L.DEFAULT_SETTINGS, look: v } }).settings.look;
+  assert.equal(look('ocean'), 'ocean'); assert.equal(look('nope'), 'sunny'); assert.equal(look(undefined), 'sunny');
+});

@@ -1134,7 +1134,9 @@ export function buildIcs(state, now = new Date()) {
 }
 
 /* ---------- saved data ---------- */
-export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, cheer: true, howSeen: false, win: null, routine: '' };
+/** Colour sets a person can choose. The colours themselves are in the stylesheet. */
+export const LOOKS = { sunny: 'Sunny', sunrise: 'Sunrise', ocean: 'Ocean', berry: 'Berry', fresh: 'Fresh' };
+export const DEFAULT_SETTINGS = { name: '', wake: '06:30', bed: '22:30', focusHours: 8, cycleOn: false, cycleLen: 28, periodLen: 5, theme: 'auto', look: 'sunny', notify: false, notifyAsked: false, ready: false, lastBackup: null, areas: [], hiddenAreas: [], screenLimit: 180, recapSeen: null, cheer: true, howSeen: false, win: null, routine: '' };
 export const emptyState = () => ({ v: 1, settings: { ...DEFAULT_SETTINGS, story: { day: '', off: '', month: '' }, areas: [], hiddenAreas: [] }, tasks: [], later: [], goals: [], aims: [], dates: [], sleep: {}, screen: {}, periods: [], reviews: {} });
 
 /** Accept only well-formed data, so a damaged backup cannot break the app. Throws if it is not a backup at all. */
@@ -1166,7 +1168,7 @@ export function normalize(raw) {
     settings: {
       name: str(s.name, 40), wake, bed,
       focusHours: num(s.focusHours, 1, 16, 8), screenLimit: num(s.screenLimit, 30, 960, 180), cycleOn: !!s.cycleOn, cycleLen: num(s.cycleLen, 15, 60, 28), periodLen: num(s.periodLen, 1, 12, 5),
-      theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
+      theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', look: Object.hasOwn(LOOKS, s.look) ? s.look : 'sunny', notify: !!s.notify, notifyAsked: !!s.notifyAsked, ready: !!s.ready, lastBackup: isD(s.lastBackup) ? s.lastBackup : null,
       story: { day: str(obj(s.story).day, 3000), off: str(obj(s.story).off, 3000), month: str(obj(s.story).month, 3000) },
       routine: Object.hasOwn(ROUTINES, s.routine) ? s.routine : '',
       howSeen: !!s.howSeen, cheer: s.cheer !== false, win: isD(obj(s.win).date) && s.win.title ? { date: s.win.date, title: str(s.win.title, 120), cat: catOk(s.win.cat) } : null,

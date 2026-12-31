@@ -1,21 +1,30 @@
 :root {
   /* four sizes, one accent, everything on an 8-point grid */
   --f-hero: 3.5rem; --f-title: 1.25rem; --f-body: 1rem; --f-small: .8125rem;
-  --bg: #fffaf6; --panel: #fff; --ink: #0b2f2a; --soft: #55645f; --rule: #f0dfd0; --edge: #948376; --well: #ffeee0;
-  --accent: #ff7d3b; --on-accent: #0b2f2a; --link: #b23a0c; --alert: #b4461f; --alert-bg: #ffe6dc; --danger: #a32a2a;
-  --g1: #ffcb45; --g2: #ff9a4d; --g3: #ff7a90; --dawn: linear-gradient(120deg, var(--g1), var(--g2) 55%, var(--g3)); --glass: #fffaf6b8; --glass-edge: #ffffffb3; --lift: 0 8px 24px #8a3c1014;
+  --panel: #fff; --edge: #7f8a86; --alert: #b4461f; --alert-bg: #ffe6dc; --danger: #a32a2a;
+  --dawn: linear-gradient(120deg, var(--g1), var(--g2) 55%, var(--g3)); --glass-edge: #ffffffb3; --lift: 0 8px 24px #1f2a2612;
   --period: #d6456b; --period-bg: #fbdfe6;
   --home: #a86a14; --food: #d9542b; --grocery: #4a8a2a; --work: #2f5fc4; --study: #7a4fc9; --skill: #0c8794; --job: #b03a7c; --potd: #8a7400; --health: #2189c4; --personal: #64766f; --indigo: #4b4bd1; --mint: #16805a; --red: #c0342f; --brown: #7d5540;
   color-scheme: light;
 }
 [data-theme=dark] {
-  --bg: #0b1715; --panel: #152421; --ink: #f3f7f4; --soft: #a9bab4; --rule: #2a3d38; --edge: #71857e; --well: #21332f;
-  --link: #ffa36b; --alert: #f29a74; --alert-bg: #3d231b; --danger: #ff9a92;
-  --glass: #0b1715b8; --glass-edge: #ffffff1f; --lift: none;
+  --edge: #7c8b87; --alert: #f29a74; --alert-bg: #3d231b; --danger: #ff9a92;
+  --glass-edge: #ffffff1f; --lift: none;
   --period: #f0718f; --period-bg: #43212b;
   --home: #d99a45; --food: #f0815c; --grocery: #7fbd5c; --work: #7ba0f0; --study: #ab8cf0; --skill: #45bccb; --job: #e07cb2; --potd: #cdb53a; --health: #5db8ec; --personal: #97aaa3; --indigo: #9d9ef7; --mint: #4fcb9b; --red: #f58a84; --brown: #cfa189;
   color-scheme: dark;
 }
+/* Five looks to choose from in Settings. Each has a light and a dark set, all with text contrast of 4.5:1 or more. */
+:root, [data-look=sunny] { --g1: #ffe45c; --g2: #ffcf33; --g3: #ffb52e; --accent: #ffc62e; --on-accent: #0b3f38; --ink: #0b3f38; --bg: #ffffff; --well: #fff3cc; --rule: #eee5c8; --soft: #50655f; --link: #0d6156; --glass: #ffffffb8; }
+[data-look=sunrise] { --g1: #ffcb45; --g2: #ff9a4d; --g3: #ff7a90; --accent: #ff7d3b; --on-accent: #0b2f2a; --ink: #0b2f2a; --bg: #fffaf6; --well: #ffeee0; --rule: #f0dfd0; --soft: #55645f; --link: #b23a0c; --glass: #fffaf6b8; }
+[data-look=ocean] { --g1: #7ee8d3; --g2: #5cc3f5; --g3: #8fb0ff; --accent: #4bb4f2; --on-accent: #0a2742; --ink: #0a2742; --bg: #f7fbff; --well: #e0f0fd; --rule: #d3e4f2; --soft: #4d6275; --link: #0b5f9e; --glass: #f7fbffb8; }
+[data-look=berry] { --g1: #ffc2a8; --g2: #ff8fb4; --g3: #c9a0ff; --accent: #ff7fab; --on-accent: #35103a; --ink: #35103a; --bg: #fff8fb; --well: #ffe6ef; --rule: #f3d9e4; --soft: #6b5169; --link: #b01f62; --glass: #fff8fbb8; }
+[data-look=fresh] { --g1: #e3f26d; --g2: #8fe07f; --g3: #4fd1ae; --accent: #6fd97c; --on-accent: #0b2f2a; --ink: #0b2f2a; --bg: #f9fdf6; --well: #e6f7e0; --rule: #d6e9d0; --soft: #4f655c; --link: #0f6e45; --glass: #f9fdf6b8; }
+[data-theme=dark], [data-theme=dark][data-look=sunny] { --ink: #f3f7f4; --bg: #0b1a17; --panel: #142723; --well: #21382f; --rule: #2c443d; --soft: #a9bdb6; --link: #ffd45e; --glass: #0b1a17b8; }
+[data-theme=dark][data-look=sunrise] { --ink: #f3f7f4; --bg: #0b1715; --panel: #152421; --well: #21332f; --rule: #2a3d38; --soft: #a9bab4; --link: #ffa36b; --glass: #0b1715b8; }
+[data-theme=dark][data-look=ocean] { --ink: #f3f7f4; --bg: #091522; --panel: #122234; --well: #1d3247; --rule: #263e55; --soft: #a5b8ca; --link: #7cc8ff; --glass: #091522b8; }
+[data-theme=dark][data-look=berry] { --ink: #f3f7f4; --bg: #190d1c; --panel: #28172c; --well: #3a2440; --rule: #46304c; --soft: #c3adc6; --link: #ff9fc2; --glass: #190d1cb8; }
+[data-theme=dark][data-look=fresh] { --ink: #f3f7f4; --bg: #0a1713; --panel: #13251f; --well: #1f372e; --rule: #29443a; --soft: #a7bdb3; --link: #8fe59a; --glass: #0a1713b8; }
 .cat-home { --c: var(--home); } .cat-food { --c: var(--food); } .cat-grocery { --c: var(--grocery); } .cat-work { --c: var(--work); } .cat-study { --c: var(--study); }
 .cat-skill { --c: var(--skill); } .cat-job { --c: var(--job); } .cat-potd { --c: var(--potd); } .cat-health { --c: var(--health); } .cat-personal { --c: var(--personal); }
 
@@ -385,6 +394,10 @@ summary { min-height: 48px; display: list-item; align-content: center; }
 .msg, .goal, .well .block, .blank, .recap section, .hours, .heard, .sort-items li, .g-today, .ask, .how, .far, .update, .sort-open, .proof, .cheer, .recap-card { border: 1px solid var(--rule); border-radius: 24px; padding: 24px; }
 .msg, .goal, .well .block, .hours, .recap section { box-shadow: var(--lift); } .msg, .ask, .sort-open, .sort-items li, .heard, .g-today { padding: 16px; border-radius: 16px; }
 .date-row, .todos li, .d-main, .honest, .r-tip { border-radius: 16px; } .todos li { border: 1px solid var(--rule); min-height: 64px; } .date-row { min-height: 56px; }
+
+.looks span span { flex: none; width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(120deg, var(--g1), var(--g2) 55%, var(--g3)); }
+.looks input:checked + span::after { content: ""; margin-left: auto; width: 8px; height: 16px; margin-right: 4px; border: solid var(--link); border-width: 0 3px 3px 0; transform: rotate(45deg) translate(-2px, -2px); }
+.looks > legend { margin-bottom: 8px; } .pick label > span { border-radius: 16px; }
 
 /* the main card */
 .now-card { position: relative; background: var(--dawn); backdrop-filter: blur(24px); border: 1px solid #ffffff80; color: var(--on-accent); border-radius: 24px; padding: 24px; gap: 8px; box-shadow: 0 16px 32px color-mix(in srgb, var(--accent) 20%, transparent); }
